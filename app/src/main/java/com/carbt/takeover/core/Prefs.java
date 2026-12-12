@@ -1,0 +1,43 @@
+package com.carbt.takeover.core;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.preference.PreferenceManager;
+
+/** 设置项。键名与 res/xml/settings.xml 一致。 */
+public final class Prefs {
+
+    public static final String PROFILE_ID = "profile_id";
+    public static final String AUTO_MATCH = "auto_match";
+    public static final String BOOT_ENABLED = "boot_enabled";
+    public static final String BOOT_TARGET = "boot_target";        // native | vendor
+    public static final String BOOT_DELAY = "boot_delay";          // 秒
+    public static final String BOOT_ENABLE_BT = "boot_enable_bt";
+
+    private Prefs() {}
+
+    public static SharedPreferences sp(Context c) {
+        return PreferenceManager.getDefaultSharedPreferences(c.getApplicationContext());
+    }
+
+    public static String profileId(Context c) { return sp(c).getString(PROFILE_ID, null); }
+
+    public static void setProfileId(Context c, String id) { sp(c).edit().putString(PROFILE_ID, id).apply(); }
+
+    public static boolean autoMatch(Context c) { return sp(c).getBoolean(AUTO_MATCH, true); }
+
+    public static boolean bootEnabled(Context c) { return sp(c).getBoolean(BOOT_ENABLED, false); }
+
+    public static String bootTarget(Context c) { return sp(c).getString(BOOT_TARGET, "native"); }
+
+    public static boolean bootEnableBt(Context c) { return sp(c).getBoolean(BOOT_ENABLE_BT, true); }
+
+    public static int bootDelaySec(Context c) {
+        try {
+            int v = Integer.parseInt(sp(c).getString(BOOT_DELAY, "10").trim());
+            return Math.max(0, Math.min(120, v));
+        } catch (NumberFormatException e) {
+            return 10;
+        }
+    }
+}

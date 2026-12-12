@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="boot_target_names">
+        <item>原生蓝牙</item>
+        <item>厂家蓝牙</item>
+    </string-array>
+    <string-array name="boot_target_values">
+        <item>native</item>
+        <item>vendor</item>
+    </string-array>
+</resources>

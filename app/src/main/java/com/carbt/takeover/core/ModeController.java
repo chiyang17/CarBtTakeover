@@ -1,0 +1,390 @@
+package com.carbt.takeover.core;
+
+import android.content.Context;
+
+import com.carbt.takeover.profile.VehicleProfile;
+import com.carbt.takeover.vendor.VendorBtDriver;
+import com.carbt.takeover.vendor.VendorDriverFactory;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 切换状态机。所有方法阻塞，只能在后台线程调用；同一时间只允许一个操作。
+ *
+ * 切到原生：检测 → (厂家模式) 厂家接口关蓝牙并确认 → 切换脚本 → 复核模式 → 开原生蓝牙
+ * 切回厂家：(有连接则拒绝) → 关原生蓝牙并确认 → 恢复脚本 → 复核模式 → 厂家接口开蓝牙并确认
+ * 每一步确认失败重试 3 次（间隔 1/2/3 秒），仍失败就中止，不继续后续步骤。
+ */
+public class ModeController {
+
+    public interface Progress { void onStage(String stage); }
+
+    public static class Result {
+        public final boolean ok;
+        public final String stage;
+        public final String message;
+
+        Result(boolean ok, String stage, String message) {
+            this.ok = ok;
+            this.stage = stage;
+            this.message = message;
+        }
+
+        static Result ok(String msg) { return new Result(true, "done", msg); }
+        static Result fail(String stage, String msg) { return new Result(false, stage, msg); }
+
+        @Override public String toString() { return (ok ? "成功" : "失败[" + stage + "]") + "：" + message; }
+    }
+
+    public static class Status {
+        public Mode mode = Mode.UNKNOWN;
+        public BtState state;
+        public Boolean vendorEnabled;   // null = 不可用
+        public String vendorError;
+        public Integer vendorCode;
+        public Boolean nativeEnabled;   // null = 无适配器
+        public String rootError;
+
+        public String text(VehicleProfile p) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("当前模式：").append(mode.label).append('\n');
+            sb.append(p.vendor.label).append("（厂家接口）：")
+                    .append(vendorEnabled == null ? "不可用" + (vendorError == null ? "" : "（" + vendorError + "）") : (vendorEnabled ? "开" : "关"));
+            if (vendorCode != null) sb.append("  状态码=").append(vendorCode);
+            sb.append('\n');
+            sb.append("原生蓝牙（BluetoothAdapter）：").append(nativeEnabled == null ? "无适配器" : (nativeEnabled ? "开" : "关")).append('\n');
+            if (rootError != null) sb.append("root：").append(rootError).append('\n');
+            if (state != null) sb.append("—— 底层 ——\n").append(state.summary());
+            return sb.toString();
+        }
+    }
+
+    private static final AtomicBoolean BUSY = new AtomicBoolean(false);
+
+    private final VehicleProfile p;
+    private final OpLog log;
+    private final VendorBtDriver vendor;
+    private Progress progress;
+    private boolean scriptRan;
+
+    public ModeController(Context c, VehicleProfile p) {
+        this.p = p;
+        this.log = OpLog.get(c);
+        this.vendor = VendorDriverFactory.create(c, p);
+    }
+
+    public ModeController setProgress(Progress pr) { this.progress = pr; return this; }
+
+    public static boolean isBusy() { return BUSY.get(); }
+
+    // ================================================================ 查询
+
+    public BtState detect() throws RootException {
+        RootShell.Result r = RootShell.runScript(ScriptBuilder.detect(p), 30);
+        if (r.error != null) throw new RootException(r.error);
+        if (r.timedOut) throw new RootException("检测脚本超时");
+        return BtState.parse(r.out);
+    }
+
+    public Status readStatus() {
+        Status s = new Status();
+        try {
+            s.state = detect();
+            s.mode = ModeDetector.decide(s.state, p);
+        } catch (RootException e) {
+            s.rootError = e.getMessage();
+        }
+        if (vendor.supported()) {
+            try {
+                s.vendorEnabled = vendor.isEnabled();
+                s.vendorCode = vendor.getState();
+            } catch (VendorBtDriver.DriverException e) {
+                s.vendorError = e.getMessage();
+            }
+        } else {
+            s.vendorError = "未配置";
+        }
+        s.nativeEnabled = NativeBt.isEnabled();
+        return s;
+    }
+
+    // ================================================================ 操作入口
+
+    public Result switchToNative(boolean enableAfter) {
+        return guarded("切换到原生蓝牙", () -> {
+            if (p.nativeOnly) return fail("native_only", "该车型配置为“仅原生开关”，不支持切换");
+            scriptRan = false;
+            Result r;
+            try {
+                r = doSwitchToNative(enableAfter);
+            } catch (Exception e) {
+                // 脚本执行后出异常也要能回滚
+                r = fail(e instanceof RootException ? "root" : "exception", String.valueOf(e.getMessage()));
+            }
+            if (!r.ok && scriptRan && p.rollbackOnFail) return rollback(r);
+            return r;
+        });
+    }
+
+    public Result switchToVendor(boolean force, boolean enableAfter) {
+        return guarded("切回" + p.vendor.label, () -> {
+            if (p.nativeOnly) return fail("native_only", "该车型配置为“仅原生开关”，不支持切换");
+            return doSwitchToVendor(force, enableAfter);
+        });
+    }
+
+    public Result setVendorBt(boolean on) {
+        return guarded((on ? "打开" : "关闭") + p.vendor.label, () -> doSetVendor(on));
+    }
+
+    public Result setNativeBt(boolean on) {
+        return guarded((on ? "打开" : "关闭") + "原生蓝牙", () -> {
+            stage("原生蓝牙" + (on ? "开启" : "关闭") + "中");
+            return NativeBt.setEnabledAndWait(on, p, log)
+                    ? Result.ok("原生蓝牙已" + (on ? "开启" : "关闭"))
+                    : Result.fail("native_bt", "原生蓝牙操作未生效，详见日志");
+        });
+    }
+
+    // ================================================================ 流程
+
+    private Result doSwitchToNative(boolean enableAfter) throws Exception {
+        Result root = checkRoot();
+        if (root != null) return root;
+
+        stage("检测当前模式");
+        BtState st = detect();
+        Mode mode = ModeDetector.decide(st, p);
+        log.i("切换前状态（" + mode.label + "）\n" + st.summary());
+
+        if (mode != Mode.NATIVE) {
+            if (vendor.supported()) {
+                stage("通过厂家接口关闭" + p.vendor.label);
+                try {
+                    boolean accepted = vendor.setEnabled(false);
+                    log.i(vendor.name() + " setEnabled(false) 接受=" + accepted);
+                    boolean off = confirm("厂家蓝牙已关闭", () -> !vendor.isEnabled());
+                    if (!off && mode == Mode.VENDOR) {
+                        return fail("vendor_off", p.vendor.label + "关闭未确认，已中止（避免直接停服务导致硬件状态异常）");
+                    }
+                } catch (VendorBtDriver.DriverException e) {
+                    if (mode == Mode.VENDOR) {
+                        return fail("vendor_api", "厂家接口不可用：" + e.getMessage());
+                    }
+                    // 混合状态下厂家服务可能已停，继续用脚本修复
+                    log.w("厂家接口不可用（当前为混合状态，继续）：" + e.getMessage());
+                }
+            } else {
+                log.w("该车型未配置厂家开关，直接进行服务级切换");
+            }
+
+            stage("执行切换脚本");
+            scriptRan = true;
+            RootShell.Result r = RootShell.runScript(ScriptBuilder.switchNative(p), p.timing.scriptTimeoutSec);
+            log.i("切换脚本输出：\n" + r.describe());
+            if (!r.out.contains(ScriptBuilder.MARK_NATIVE)) {
+                return fail("script", "切换脚本未完成：" + firstError(r));
+            }
+
+            stage("复核模式");
+            final Mode[] last = {Mode.UNKNOWN};
+            boolean isNative = confirm("模式 = 原生", () -> {
+                last[0] = ModeDetector.decide(detect(), p);
+                return last[0] == Mode.NATIVE;
+            });
+            if (!isNative) return fail("verify", "脚本执行后模式仍为 " + last[0].label);
+        } else {
+            log.i("已经是原生模式，跳过切换");
+        }
+
+        if (!enableAfter) return Result.ok("已切换到原生蓝牙");
+
+        sleep(1000);
+        stage("打开原生蓝牙");
+        if (!NativeBt.setEnabledAndWait(true, p, log)) {
+            return fail("native_on", "已切到原生，但原生蓝牙打不开");
+        }
+        return Result.ok("已切换到原生蓝牙并开启");
+    }
+
+    /**
+     * 切到原生失败后自动回到厂家蓝牙。只要切换脚本执行过（哪怕中途失败），系统就可能处在半切换状态，
+     * 回滚能让用户不重启车机就恢复原车蓝牙。回滚本身失败时只记录，不再重试。
+     */
+    private Result rollback(Result original) {
+        log.w("切换失败，开始自动回滚到" + p.vendor.label);
+        stage("切换失败，自动回滚中");
+        try {
+            if (Boolean.TRUE.equals(NativeBt.isEnabled())) NativeBt.setEnabledAndWait(false, p, log);
+            RootShell.Result r = RootShell.runScript(ScriptBuilder.restoreVendor(p), p.timing.scriptTimeoutSec);
+            log.i("回滚脚本输出：\n" + r.describe());
+            if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
+                return fail(original.stage, original.message + "；自动回滚也失败（" + firstError(r) + "），请重启车机恢复");
+            }
+            Mode m = ModeDetector.decide(detect(), p);
+            if (m != Mode.VENDOR) {
+                return fail(original.stage, original.message + "；已执行回滚，但模式为 " + m.label + "，建议重启车机");
+            }
+            if (vendor.supported()) {
+                boolean on = confirm(p.vendor.label + "已开启", () -> {
+                    if (vendor.isEnabled()) return true;
+                    vendor.setEnabled(true);
+                    return vendor.isEnabled();
+                });
+                if (!on) log.w("回滚后" + p.vendor.label + "未能自动打开，可手动打开");
+            }
+            return fail(original.stage, original.message + "；已自动回滚到" + p.vendor.label);
+        } catch (Exception e) {
+            return fail(original.stage, original.message + "；回滚出错：" + e.getMessage() + "，请重启车机恢复");
+        }
+    }
+
+    private Result doSwitchToVendor(boolean force, boolean enableAfter) throws Exception {
+        Result root = checkRoot();
+        if (root != null) return root;
+
+        if (!force && NativeBt.hasConnectedDevice()) {
+            return fail("connected", "原生蓝牙有设备连接中，未切换。断开后再试，或手动强制切换");
+        }
+
+        Boolean nativeOn = NativeBt.isEnabled();
+        if (Boolean.TRUE.equals(nativeOn)) {
+            stage("关闭原生蓝牙");
+            if (!NativeBt.setEnabledAndWait(false, p, log)) {
+                return fail("native_off", "原生蓝牙关闭未完成，已中止");
+            }
+        }
+
+        stage("执行恢复脚本");
+        RootShell.Result r = RootShell.runScript(ScriptBuilder.restoreVendor(p), p.timing.scriptTimeoutSec);
+        log.i("恢复脚本输出：\n" + r.describe());
+        if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
+            return fail("script", "恢复脚本未完成：" + firstError(r));
+        }
+
+        stage("复核模式");
+        final Mode[] last = {Mode.UNKNOWN};
+        boolean isVendor = confirm("模式 = 厂家", () -> {
+            last[0] = ModeDetector.decide(detect(), p);
+            return last[0] == Mode.VENDOR;
+        });
+        if (!isVendor) return fail("verify", "脚本执行后模式仍为 " + last[0].label);
+
+        if (!enableAfter || !vendor.supported()) return Result.ok("已切回" + p.vendor.label);
+
+        stage("通过厂家接口打开" + p.vendor.label);
+        // 厂家服务刚启动，绑定可能要等一会儿，所以放进确认循环
+        boolean on = confirm(p.vendor.label + "已开启", () -> {
+            if (vendor.isEnabled()) return true;
+            vendor.setEnabled(true);
+            return vendor.isEnabled();
+        });
+        if (!on) return fail("vendor_on", "已切回，但" + p.vendor.label + "打开未确认");
+        return Result.ok("已切回" + p.vendor.label + "并开启");
+    }
+
+    private Result doSetVendor(boolean on) throws Exception {
+        if (!vendor.supported()) return fail("vendor_api", "该车型没有配置厂家蓝牙开关");
+        stage((on ? "打开" : "关闭") + p.vendor.label);
+        try {
+            boolean accepted = vendor.setEnabled(on);
+            log.i(vendor.name() + " setEnabled(" + on + ") 接受=" + accepted);
+        } catch (VendorBtDriver.DriverException e) {
+            return fail("vendor_api", e.getMessage() + "（如果当前是原生模式，请先切回厂家模式）");
+        }
+        boolean ok = confirm(p.vendor.label + (on ? "已开" : "已关"), () -> vendor.isEnabled() == on);
+        return ok ? Result.ok(p.vendor.label + "已" + (on ? "开启" : "关闭"))
+                : fail("vendor_verify", p.vendor.label + "状态未变化");
+    }
+
+    // ================================================================ 工具
+
+    private interface Body { Result run() throws Exception; }
+
+    private interface Check { boolean ok() throws Exception; }
+
+    public static class RootException extends Exception {
+        public RootException(String m) { super(m); }
+    }
+
+    private Result guarded(String title, Body body) {
+        if (!BUSY.compareAndSet(false, true)) {
+            return Result.fail("busy", "已有操作在进行中");
+        }
+        long t0 = System.currentTimeMillis();
+        log.i("==== 开始：" + title + "  车型=" + p.displayName() + " (" + p.id + ")");
+        Result res;
+        try {
+            res = body.run();
+        } catch (RootException e) {
+            res = Result.fail("root", e.getMessage());
+        } catch (Exception e) {
+            res = Result.fail("exception", e.toString());
+        } finally {
+            BUSY.set(false);
+        }
+        long sec = (System.currentTimeMillis() - t0) / 1000;
+        if (res.ok) {
+            log.i("==== 完成：" + title + "（" + sec + "s）" + res.message);
+        } else {
+            log.e("==== 失败：" + title + "（" + sec + "s）阶段=" + res.stage + " " + res.message);
+            dumpAllLayers();
+        }
+        stage(res.ok ? "完成" : "失败：" + res.message);
+        return res;
+    }
+
+    private Result checkRoot() {
+        stage("检查 root（首次会弹出授权，请点允许）");
+        String su = RootShell.findSu(60);
+        if (su == null) return fail("root", "没有可用的 root，或授权被拒绝");
+        log.i("root 可用：" + su);
+        return null;
+    }
+
+    /** 立即检查一次，失败再重试 3 次，间隔 1/2/3 秒 */
+    private boolean confirm(String what, Check check) {
+        for (int attempt = 0; attempt <= 3; attempt++) {
+            try {
+                if (check.ok()) {
+                    log.i("确认通过：" + what + (attempt > 0 ? "（第 " + attempt + " 次重试）" : ""));
+                    return true;
+                }
+            } catch (Exception e) {
+                log.w("确认 " + what + " 出错：" + e.getMessage());
+            }
+            if (attempt < 3) sleep((attempt + 1) * 1000L);
+        }
+        log.e("确认失败：" + what);
+        return false;
+    }
+
+    private void dumpAllLayers() {
+        try {
+            Status s = readStatus();
+            log.i("失败时各层状态：\n" + s.text(p));
+        } catch (Exception e) {
+            log.w("读取失败时状态出错：" + e);
+        }
+    }
+
+    private Result fail(String stage, String msg) { return Result.fail(stage, msg); }
+
+    private static String firstError(RootShell.Result r) {
+        if (r.error != null) return r.error;
+        if (r.timedOut) return "脚本超时";
+        for (String l : r.out.split("\n")) {
+            if (l.contains("_ERR=")) return l.trim();
+        }
+        return "exit=" + r.exitCode;
+    }
+
+    private void stage(String s) {
+        log.i("阶段：" + s);
+        if (progress != null) progress.onStage(s);
+    }
+
+    private static void sleep(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignore) {}
+    }
+}

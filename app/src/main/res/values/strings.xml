@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">车机蓝牙接管</string>
+    <string name="title_profiles">选择车型</string>
+    <string name="title_settings">设置</string>
+    <string name="title_probe">通用探测（适配新车）</string>
+    <string name="title_bt">蓝牙设备</string>
+</resources>

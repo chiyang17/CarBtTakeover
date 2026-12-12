@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.carbt.takeover'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.carbt.takeover'
+        minSdk 21
+        // 车机多为 Android 5.x，保持 22：运行时不弹权限、BluetoothAdapter.enable() 可直接调用
+        //noinspection ExpiredTargetSdkVersion
+        targetSdk 22
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // 没有配置签名时，release 包无法安装；自用请直接 assembleDebug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // 不依赖任何第三方库，只用系统 API（org.json 系统自带）
+}

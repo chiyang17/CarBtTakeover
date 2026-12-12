@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <PreferenceCategory android:title="车型">
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:key="auto_match"
+            android:summary="没有手动选择车型时，按识别规则自动选择"
+            android:title="自动识别车型" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="开机自启">
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:key="boot_enabled"
+            android:summary="车机启动后自动切换到下面的目标模式（切换不是永久的，重启会还原）"
+            android:title="开机自动切换" />
+
+        <ListPreference
+            android:defaultValue="native"
+            android:dependency="boot_enabled"
+            android:entries="@array/boot_target_names"
+            android:entryValues="@array/boot_target_values"
+            android:key="boot_target"
+            android:summary="%s"
+            android:title="目标模式" />
+
+        <CheckBoxPreference
+            android:defaultValue="true"
+            android:dependency="boot_enabled"
+            android:key="boot_enable_bt"
+            android:title="切换后打开蓝牙" />
+
+        <EditTextPreference
+            android:defaultValue="10"
+            android:dependency="boot_enabled"
+            android:inputType="number"
+            android:key="boot_delay"
+            android:summary="等系统服务就绪后再切换，0–120 秒"
+            android:title="启动延迟（秒）" />
+    </PreferenceCategory>
+</PreferenceScreen>

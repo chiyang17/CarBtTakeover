@@ -1,0 +1,47 @@
+{
+  "id": "brand_model_here",
+  "name": "车型显示名（Android x.x）",
+  "category": "品牌 Brand",
+  "platform": "芯片 + 蓝牙方案",
+  "androidVersion": "5.1",
+  "verified": false,
+  "notes": "从哪里得到这些参数、测试情况",
+
+  "match": [
+    { "type": "package", "value": "com.vendor.bt" },
+    { "type": "prop", "name": "ro.product.model", "contains": "XXX" }
+  ],
+
+  "vendor": {
+    "label": "原车蓝牙",
+    "packages": ["com.vendor.bt"],
+    "service": "vendor_bt_service",
+    "process": "vendor_bt_service",
+    "node": "/dev/vendor_bt_node",
+    "driver": {
+      "type": "none"
+    }
+  },
+
+  "native": {
+    "service": "native_bt_service",
+    "process": "native_bt_service",
+    "node": "/dev/stpbt",
+    "linkToVendorNode": true,
+    "major": -1,
+    "minor": 0,
+    "owner": "bluetooth",
+    "group": "radio",
+    "mode": "660",
+    "removeNodeOnRestore": true
+  },
+
+  "timing": {
+    "serviceWaitSec": 10,
+    "scriptTimeoutSec": 60,
+    "nativePollCount": 24,
+    "nativePollMs": 500
+  },
+
+  "scripts": {}
+}

@@ -1,0 +1,360 @@
+package com.carbt.takeover.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.Button;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.carbt.takeover.R;
+import com.carbt.takeover.core.ActiveProfile;
+import com.carbt.takeover.core.Mode;
+import com.carbt.takeover.core.ModeController;
+import com.carbt.takeover.core.NativeBt;
+import com.carbt.takeover.core.OpLog;
+import com.carbt.takeover.profile.ProfileRepository;
+import com.carbt.takeover.profile.VehicleProfile;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity implements OpLog.Listener {
+
+    /** 所有 root / 绑定 / 轮询都在这个单线程里做，UI 线程不阻塞 */
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private VehicleProfile profile;
+
+    private View cardMode, cardProgress;
+    private TextView tvProfile, tvMode, tvModeHint, tvStage, tvState, tvLog, tvVendorSection;
+    private Button btnToggleState, btnToggleLog;
+    private Button[] actionButtons;
+    private boolean stateExpanded, logExpanded;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setContentView(R.layout.activity_main);
+        cardMode = findViewById(R.id.cardMode);
+        cardProgress = findViewById(R.id.cardProgress);
+        tvProfile = (TextView) findViewById(R.id.tvProfile);
+        tvMode = (TextView) findViewById(R.id.tvMode);
+        tvModeHint = (TextView) findViewById(R.id.tvModeHint);
+        tvStage = (TextView) findViewById(R.id.tvStage);
+        tvState = (TextView) findViewById(R.id.tvState);
+        tvLog = (TextView) findViewById(R.id.tvLog);
+        tvVendorSection = (TextView) findViewById(R.id.tvVendorSection);
+        btnToggleState = (Button) findViewById(R.id.btnToggleState);
+        btnToggleLog = (Button) findViewById(R.id.btnToggleLog);
+
+        findViewById(R.id.btnProfile).setOnClickListener(open(ProfileListActivity.class));
+        findViewById(R.id.btnBt).setOnClickListener(open(BluetoothActivity.class));
+        findViewById(R.id.btnProbe).setOnClickListener(open(ProbeActivity.class));
+        findViewById(R.id.btnSettings).setOnClickListener(open(SettingsActivity.class));
+
+        Button toNative = (Button) findViewById(R.id.btnToNative);
+        Button toVendor = (Button) findViewById(R.id.btnToVendor);
+        Button vOn = (Button) findViewById(R.id.btnVendorOn);
+        Button vOff = (Button) findViewById(R.id.btnVendorOff);
+        Button nOn = (Button) findViewById(R.id.btnNativeOn);
+        Button nOff = (Button) findViewById(R.id.btnNativeOff);
+        Button refresh = (Button) findViewById(R.id.btnRefresh);
+        actionButtons = new Button[]{toNative, toVendor, vOn, vOff, nOn, nOff, refresh};
+
+        toNative.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmSwitch(true); }
+        });
+        toVendor.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmSwitch(false); }
+        });
+        vOn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { run(Op.VENDOR_ON); }
+        });
+        vOff.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { run(Op.VENDOR_OFF); }
+        });
+        nOn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { run(Op.NATIVE_ON); }
+        });
+        nOff.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { run(Op.NATIVE_OFF); }
+        });
+        refresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { refreshStatus(); }
+        });
+        cardMode.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (profile != null && !ModeController.isBusy()) refreshStatus(); }
+        });
+        findViewById(R.id.btnExport).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { exportLog(); }
+        });
+        findViewById(R.id.btnClear).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { OpLog.get(MainActivity.this).clear(); tvLog.setText(""); }
+        });
+        btnToggleState.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                stateExpanded = !stateExpanded;
+                tvState.setVisibility(stateExpanded ? View.VISIBLE : View.GONE);
+                btnToggleState.setText(stateExpanded ? "收起" : "展开");
+            }
+        });
+        btnToggleLog.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                logExpanded = !logExpanded;
+                tvLog.setVisibility(logExpanded ? View.VISIBLE : View.GONE);
+                btnToggleLog.setText(logExpanded ? "收起" : "展开");
+            }
+        });
+    }
+
+    private View.OnClickListener open(final Class<?> cls) {
+        return new View.OnClickListener() {
+            @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, cls)); }
+        };
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        OpLog log = OpLog.get(this);
+        log.addListener(this);
+        tvLog.setText(log.recentText());
+        loadProfileThenRefresh();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        OpLog.get(this).removeListener(this);
+    }
+
+    @Override
+    public void onLine(String line) {
+        tvLog.append(line + "\n");
+        CharSequence t = tvLog.getText();
+        if (t.length() > 60000) tvLog.setText(t.subSequence(t.length() - 40000, t.length()));
+    }
+
+    // ------------------------------------------------------------------ 车型
+
+    private void loadProfileThenRefresh() {
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                final VehicleProfile p = ActiveProfile.resolve(MainActivity.this);
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        profile = p;
+                        bindProfile();
+                        if (p != null) refreshStatus();
+                    }
+                });
+            }
+        });
+    }
+
+    private void bindProfile() {
+        boolean has = profile != null;
+        boolean busy = ModeController.isBusy();
+        if (has) {
+            tvProfile.setText(profile.displayName() + (profile.verified ? "" : "  · 未验证"));
+            tvVendorSection.setText(profile.vendor.label + "开关" + (profile.hasVendorDriver() ? "" : "（该车型未配置）"));
+            ((Button) findViewById(R.id.btnToVendor)).setText("切回" + profile.vendor.label);
+        } else {
+            tvProfile.setText("未选择");
+            tvMode.setText("未选择车型");
+            tvModeHint.setText("列表里没有你的车，点“通用探测”");
+            badge(0xFF2A3B4D);
+        }
+        setButtonsEnabled(has && !busy);
+        boolean vendorOk = has && !busy && profile.hasVendorDriver();
+        dim(R.id.btnVendorOn, vendorOk);
+        dim(R.id.btnVendorOff, vendorOk);
+        boolean canSwitch = has && !busy && !profile.nativeOnly;
+        dim(R.id.btnToNative, canSwitch);
+        dim(R.id.btnToVendor, canSwitch);
+    }
+
+    // ------------------------------------------------------------------ 操作
+
+    private enum Op { TO_NATIVE, TO_VENDOR, VENDOR_ON, VENDOR_OFF, NATIVE_ON, NATIVE_OFF }
+
+    private void confirmSwitch(final boolean toNative) {
+        if (profile == null) return;
+        StringBuilder msg = new StringBuilder();
+        msg.append(toNative
+                ? "将停用" + profile.vendor.label + "，由 Android 原生蓝牙接管同一块蓝牙硬件。"
+                : "将关闭原生蓝牙并恢复" + profile.vendor.label + "。");
+        msg.append("\n\n过程需要 root，约 10–30 秒，期间请勿操作蓝牙。");
+        if (toNative && profile.rollbackOnFail) msg.append("\n切换失败会自动回滚，不用重启车机。");
+        if (!profile.verified) msg.append("\n\n⚠ 该车型配置未验证，参数可能不对。出问题时重启车机即可恢复。");
+        new AlertDialog.Builder(this)
+                .setTitle(toNative ? "切换到原生蓝牙" : "切回" + profile.vendor.label)
+                .setMessage(msg)
+                .setPositiveButton("开始", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (!toNative && checkConnectedFirst()) return;
+                        run(toNative ? Op.TO_NATIVE : Op.TO_VENDOR, false);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean checkConnectedFirst() {
+        if (!NativeBt.hasConnectedDevice()) return false;
+        new AlertDialog.Builder(this)
+                .setTitle("有设备正在连接")
+                .setMessage("原生蓝牙当前有设备连接中（音频/免提），切换会中断连接。仍要切换吗？")
+                .setPositiveButton("强制切换", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { run(Op.TO_VENDOR, true); }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        return true;
+    }
+
+    private void run(Op op) { run(op, false); }
+
+    private void run(final Op op, final boolean force) {
+        if (profile == null) return;
+        if (ModeController.isBusy()) {
+            toast("已有操作在进行中");
+            return;
+        }
+        final VehicleProfile p = profile;
+        setBusy(true, "准备中…");
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                ModeController mc = new ModeController(MainActivity.this, p).setProgress(new ModeController.Progress() {
+                    @Override public void onStage(final String stage) {
+                        ui.post(new Runnable() { @Override public void run() { tvStage.setText(stage); } });
+                    }
+                });
+                final ModeController.Result r;
+                switch (op) {
+                    case TO_NATIVE: r = mc.switchToNative(true); break;
+                    case TO_VENDOR: r = mc.switchToVendor(force, true); break;
+                    case VENDOR_ON: r = mc.setVendorBt(true); break;
+                    case VENDOR_OFF: r = mc.setVendorBt(false); break;
+                    case NATIVE_ON: r = mc.setNativeBt(true); break;
+                    default: r = mc.setNativeBt(false); break;
+                }
+                final ModeController.Status s = mc.readStatus();
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        setBusy(false, null);
+                        showStatus(s);
+                        bindProfile();
+                        resultDialog(r);
+                    }
+                });
+            }
+        });
+    }
+
+    private void resultDialog(ModeController.Result r) {
+        if (r.ok) {
+            toast(r.message);
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("操作未成功")
+                    .setMessage(r.message + "\n\n可展开下方“状态详情”和“日志”查看具体原因。")
+                    .setPositiveButton("好", null)
+                    .show();
+        }
+    }
+
+    private void refreshStatus() {
+        if (profile == null) return;
+        final VehicleProfile p = profile;
+        tvModeHint.setText("读取中…");
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                final ModeController.Status s = new ModeController(MainActivity.this, p).readStatus();
+                ui.post(new Runnable() { @Override public void run() { showStatus(s); } });
+            }
+        });
+    }
+
+    private void showStatus(ModeController.Status s) {
+        if (profile == null) return;
+        tvState.setText(s.text(profile));
+        if (!stateExpanded) { /* 保持折叠，内容已更新 */ }
+        if (s.rootError != null) {
+            tvMode.setText("无法检测");
+            tvModeHint.setText(s.rootError);
+            badge(0xFF7A2323);
+            return;
+        }
+        String label = s.mode == Mode.VENDOR ? profile.vendor.label : s.mode.label;
+        tvMode.setText(label);
+        switch (s.mode) {
+            case NATIVE: badge(0xFF1E7D4F); break;
+            case VENDOR: badge(0xFF245C9E); break;
+            default: badge(0xFF8A5A12);
+        }
+        StringBuilder hint = new StringBuilder();
+        if (s.nativeEnabled != null) hint.append("原生 ").append(s.nativeEnabled ? "开" : "关");
+        if (s.vendorEnabled != null) hint.append("  ").append(profile.vendor.label).append(' ').append(s.vendorEnabled ? "开" : "关");
+        hint.append("  · 轻触刷新");
+        tvModeHint.setText(hint.toString());
+    }
+
+    private void badge(int color) {
+        cardMode.setBackgroundTintList(ColorStateList.valueOf(color));
+    }
+
+    private void setBusy(boolean busy, String stage) {
+        cardProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        if (stage != null) tvStage.setText(stage);
+        if (busy) {
+            setButtonsEnabled(false);
+            findViewById(R.id.btnVendorOn).setEnabled(false);
+            findViewById(R.id.btnVendorOff).setEnabled(false);
+            findViewById(R.id.btnToNative).setEnabled(false);
+            findViewById(R.id.btnToVendor).setEnabled(false);
+        } else {
+            bindProfile();
+        }
+    }
+
+    private void setButtonsEnabled(boolean en) {
+        for (Button b : actionButtons) {
+            b.setEnabled(en);
+            b.setAlpha(en ? 1f : 0.45f);
+        }
+    }
+
+    private void dim(int id, boolean en) {
+        View v = findViewById(id);
+        v.setEnabled(en);
+        v.setAlpha(en ? 1f : 0.45f);
+    }
+
+    private void exportLog() {
+        try {
+            File dir = new File(ProfileRepository.sdDir(), "logs");
+            if (!dir.exists()) dir.mkdirs();
+            String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File out = new File(dir, "log_" + ts + ".txt");
+            OpLog.get(this).exportTo(out);
+            toast("已导出：" + out.getAbsolutePath());
+        } catch (Exception e) {
+            toast("导出失败：" + e.getMessage());
+        }
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+}

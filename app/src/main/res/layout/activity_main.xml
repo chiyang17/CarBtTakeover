@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <!-- 顶栏：车型 + 入口 -->
+        <LinearLayout style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="当前车型"
+                        android:textColor="@color/text2"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvProfile"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="未选择"
+                        android:textColor="@color/text"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnProfile"
+                    style="@style/BtnGhost"
+                    android:text="车型" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnBt"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="蓝牙设备" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnProbe"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="通用探测" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnSettings"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="设置" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 状态徽标（点一下刷新） -->
+        <LinearLayout
+            android:id="@+id/cardMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_badge"
+            android:backgroundTint="@color/unknown"
+            android:clickable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingTop="22dp"
+            android:paddingBottom="22dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:alpha="0.85"
+                android:text="当前模式"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvMode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="点击刷新"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvModeHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:alpha="0.8"
+                android:text="轻触刷新状态"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 进度条 + 阶段提示 -->
+        <LinearLayout
+            android:id="@+id/cardProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:id="@+id/progress"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:indeterminateTint="@color/accent" />
+
+            <TextView
+                android:id="@+id/tvStage"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:text=""
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- 切换模式 -->
+        <LinearLayout style="@style/Card">
+
+            <TextView style="@style/CardTitle" android:text="切换模式" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnToNative"
+                    style="@style/BtnBig"
+                    android:backgroundTint="@color/mode_native"
+                    android:text="切到原生蓝牙" />
+
+                <Space android:layout_width="10dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnToVendor"
+                    style="@style/BtnBig"
+                    android:backgroundTint="@color/vendor"
+                    android:text="切回厂家蓝牙" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 厂家蓝牙开关 -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                android:id="@+id/tvVendorSection"
+                style="@style/CardTitle"
+                android:text="厂家蓝牙开关" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnVendorOn"
+                    style="@style/BtnToggle"
+                    android:backgroundTint="@color/vendor"
+                    android:text="开" />
+
+                <Space android:layout_width="10dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnVendorOff"
+                    style="@style/BtnToggle"
+                    android:backgroundTint="@color/surface2"
+                    android:textColor="@color/text"
+                    android:text="关" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 原生蓝牙开关 -->
+        <LinearLayout style="@style/Card">
+
+            <TextView style="@style/CardTitle" android:text="原生蓝牙开关" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnNativeOn"
+                    style="@style/BtnToggle"
+                    android:backgroundTint="@color/mode_native"
+                    android:text="开" />
+
+                <Space android:layout_width="10dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnNativeOff"
+                    style="@style/BtnToggle"
+                    android:backgroundTint="@color/surface2"
+                    android:textColor="@color/text"
+                    android:text="关" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 状态详情（可折叠） -->
+        <LinearLayout style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="状态详情"
+                    android:textColor="@color/text2"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnRefresh"
+                    style="@style/BtnGhost"
+                    android:text="刷新" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnToggleState"
+                    style="@style/BtnGhost"
+                    android:text="展开" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvState"
+                style="@style/Mono"
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- 日志（可折叠） -->
+        <LinearLayout style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="日志"
+                    android:textColor="@color/text2"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnExport"
+                    style="@style/BtnGhost"
+                    android:text="导出" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnClear"
+                    style="@style/BtnGhost"
+                    android:text="清空" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnToggleLog"
+                    style="@style/BtnGhost"
+                    android:text="展开" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvLog"
+                style="@style/Mono"
+                android:layout_marginTop="12dp"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

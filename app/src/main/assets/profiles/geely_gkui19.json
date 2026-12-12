@@ -1,0 +1,55 @@
+{
+  "id": "geely_gkui19",
+  "name": "GKUI19（Android 5.1）",
+  "category": "吉利 Geely",
+  "platform": "MTK + nForeTek / gocsdk",
+  "androidVersion": "5.1",
+  "verified": true,
+  "notes": "适配值来自“蓝牙管理 v2.0”（com.binyue.btfix）实车使用的参数。切换不是永久的，重启车机后需要重新切换。",
+
+  "match": [
+    { "type": "package", "value": "com.nforetek.bt" },
+    { "type": "prop", "name": "init.svc.gocsdk", "notEmpty": true },
+    { "type": "prop", "name": "ro.build.version.release", "startsWith": "5.1" }
+  ],
+
+  "vendor": {
+    "label": "GKUI蓝牙",
+    "packages": ["com.nforetek.bt"],
+    "service": "gocsdk",
+    "process": "gocsdk",
+    "node": "/dev/goc_stpbt",
+    "driver": {
+      "type": "nforetek_aidl",
+      "package": "com.nforetek.bt",
+      "class": "com.nforetek.bt.service.NfServiceBluetooth",
+      "token": "com.nforetek.bt.aidl.INfCommandBluetooth",
+      "txSetEnable": 5,
+      "txIsEnabled": 16,
+      "txGetState": 17,
+      "bindTimeoutMs": 1500
+    }
+  },
+
+  "native": {
+    "service": "mtkbt",
+    "process": "mtkbt",
+    "node": "/dev/stpbt",
+    "linkToVendorNode": true,
+    "major": 192,
+    "minor": 0,
+    "owner": "bluetooth",
+    "group": "radio",
+    "mode": "660",
+    "removeNodeOnRestore": true
+  },
+
+  "timing": {
+    "serviceWaitSec": 10,
+    "scriptTimeoutSec": 60,
+    "nativePollCount": 24,
+    "nativePollMs": 500
+  },
+
+  "scripts": {}
+}
