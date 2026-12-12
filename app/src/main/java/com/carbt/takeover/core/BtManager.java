@@ -63,7 +63,10 @@ public final class BtManager {
     public boolean createBond(BluetoothDevice d) {
         try {
             cancelDiscovery();
-            return d.createBond();
+            // createBond() 在 API 19 才是公开方法，4.3(API18) 用反射，兼容两者
+            Method m = d.getClass().getMethod("createBond");
+            Object r = m.invoke(d);
+            return !(r instanceof Boolean) || (Boolean) r;
         } catch (Throwable t) { return false; }
     }
 

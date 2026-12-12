@@ -21,11 +21,11 @@
             android:layout_marginTop="12dp"
             android:orientation="horizontal">
 
-            <Button android:id="@+id/btnProbe" style="@style/BtnToggle" android:backgroundTint="@color/accent" android:text="开始探测" />
+            <Button android:id="@+id/btnProbe" style="@style/BtnToggle" android:background="@drawable/btn_accent" android:text="开始探测" />
             <Space android:layout_width="8dp" android:layout_height="1dp" />
-            <Button android:id="@+id/btnDiag" style="@style/BtnToggle" android:backgroundTint="@color/surface2" android:textColor="@color/text" android:text="诊断包" />
+            <Button android:id="@+id/btnDiag" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="诊断包" />
             <Space android:layout_width="8dp" android:layout_height="1dp" />
-            <Button android:id="@+id/btnDraft" style="@style/BtnToggle" android:backgroundTint="@color/surface2" android:textColor="@color/text" android:text="导入草稿" />
+            <Button android:id="@+id/btnDraft" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="导入草稿" />
         </LinearLayout>
     </LinearLayout>
 
@@ -34,7 +34,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_badge"
-        android:backgroundTint="@color/unknown"
         android:gravity="center"
         android:orientation="vertical"
         android:paddingTop="18dp"

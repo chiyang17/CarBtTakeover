@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <PreferenceCategory android:title="Root 方式">
+        <ListPreference
+            android:defaultValue="su"
+            android:entries="@array/root_method_names"
+            android:entryValues="@array/root_method_values"
+            android:key="root_method"
+            android:summary="%s"
+            android:title="提权方式" />
+        <Preference
+            android:key="mtksu_hint"
+            android:selectable="false"
+            android:summary="选 mtk-su（临时 root）时：把对应机型的 mtk-su 二进制放到 /sdcard/CarBtTakeover/mtk-su（文件名就叫 mtk-su）。重启后失效、每次操作会自动重新提权。"
+            android:title="mtk-su 用法" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="车型">
         <CheckBoxPreference
             android:defaultValue="true"

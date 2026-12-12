@@ -26,6 +26,7 @@ public class SwitchService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, final int startId) {
+        com.carbt.takeover.core.RootShell.init(this);
         if (intent == null || !ACTION_BOOT.equals(intent.getAction())) {
             stopSelf(startId);
             return START_NOT_STICKY;

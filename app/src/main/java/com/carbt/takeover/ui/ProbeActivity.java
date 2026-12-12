@@ -3,7 +3,7 @@ package com.carbt.takeover.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
-import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +40,7 @@ public class ProbeActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_probe);
+        com.carbt.takeover.core.RootShell.init(this);
         cardKind = findViewById(R.id.cardKind);
         tvKind = (TextView) findViewById(R.id.tvKind);
         tvResult = (TextView) findViewById(R.id.tvResult);
@@ -157,7 +158,10 @@ public class ProbeActivity extends Activity {
     }
 
     private void badge(int color) {
-        cardKind.setBackgroundTintList(ColorStateList.valueOf(color));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(16 * getResources().getDisplayMetrics().density);
+        cardKind.setBackground(g);
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }

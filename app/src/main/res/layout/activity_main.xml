@@ -90,7 +90,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_badge"
-            android:backgroundTint="@color/unknown"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical"
@@ -169,7 +168,7 @@
                 <Button
                     android:id="@+id/btnToNative"
                     style="@style/BtnBig"
-                    android:backgroundTint="@color/mode_native"
+                    android:background="@drawable/btn_green"
                     android:text="切到原生蓝牙" />
 
                 <Space android:layout_width="10dp" android:layout_height="1dp" />
@@ -177,7 +176,7 @@
                 <Button
                     android:id="@+id/btnToVendor"
                     style="@style/BtnBig"
-                    android:backgroundTint="@color/vendor"
+                    android:background="@drawable/btn_blue"
                     android:text="切回厂家蓝牙" />
             </LinearLayout>
         </LinearLayout>
@@ -198,7 +197,7 @@
                 <Button
                     android:id="@+id/btnVendorOn"
                     style="@style/BtnToggle"
-                    android:backgroundTint="@color/vendor"
+                    android:background="@drawable/btn_blue"
                     android:text="开" />
 
                 <Space android:layout_width="10dp" android:layout_height="1dp" />
@@ -206,7 +205,6 @@
                 <Button
                     android:id="@+id/btnVendorOff"
                     style="@style/BtnToggle"
-                    android:backgroundTint="@color/surface2"
                     android:textColor="@color/text"
                     android:text="关" />
             </LinearLayout>
@@ -225,7 +223,7 @@
                 <Button
                     android:id="@+id/btnNativeOn"
                     style="@style/BtnToggle"
-                    android:backgroundTint="@color/mode_native"
+                    android:background="@drawable/btn_green"
                     android:text="开" />
 
                 <Space android:layout_width="10dp" android:layout_height="1dp" />
@@ -233,7 +231,6 @@
                 <Button
                     android:id="@+id/btnNativeOff"
                     style="@style/BtnToggle"
-                    android:backgroundTint="@color/surface2"
                     android:textColor="@color/text"
                     android:text="关" />
             </LinearLayout>
@@ -278,6 +275,26 @@
 
         <!-- 日志（可折叠） -->
         <LinearLayout style="@style/Card">
+
+            <Button
+                android:id="@+id/btnCapture"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:background="@drawable/btn_surf"
+                android:stateListAnimator="@null"
+                android:textColor="@color/text"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:text="开始抓日志（操作前点）" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="12dp"
+                android:text="排查切换/开蓝牙失败时用：点开始 → 做操作 → 点结束，自动存 logcat+dmesg"
+                android:textColor="@color/text2"
+                android:textSize="12sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"

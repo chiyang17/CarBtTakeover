@@ -15,13 +15,13 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
-            <Button android:id="@+id/btnAutoMatch" style="@style/BtnToggle" android:backgroundTint="@color/accent" android:text="自动识别" />
+            <Button android:id="@+id/btnAutoMatch" style="@style/BtnToggle" android:background="@drawable/btn_accent" android:text="自动识别" />
             <Space android:layout_width="8dp" android:layout_height="1dp" />
-            <Button android:id="@+id/btnPaste" style="@style/BtnToggle" android:backgroundTint="@color/surface2" android:textColor="@color/text" android:text="粘贴" />
+            <Button android:id="@+id/btnPaste" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="粘贴" />
             <Space android:layout_width="8dp" android:layout_height="1dp" />
-            <Button android:id="@+id/btnFile" style="@style/BtnToggle" android:backgroundTint="@color/surface2" android:textColor="@color/text" android:text="选文件" />
+            <Button android:id="@+id/btnFile" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="选文件" />
             <Space android:layout_width="8dp" android:layout_height="1dp" />
-            <Button android:id="@+id/btnSd" style="@style/BtnToggle" android:backgroundTint="@color/surface2" android:textColor="@color/text" android:text="扫描SD" />
+            <Button android:id="@+id/btnSd" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="扫描SD" />
         </LinearLayout>
 
         <TextView

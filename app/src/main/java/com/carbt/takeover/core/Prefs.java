@@ -13,8 +13,15 @@ public final class Prefs {
     public static final String BOOT_TARGET = "boot_target";        // native | vendor
     public static final String BOOT_DELAY = "boot_delay";          // 秒
     public static final String BOOT_ENABLE_BT = "boot_enable_bt";
+    public static final String ROOT_METHOD = "root_method";   // su | mtksu
 
     private Prefs() {}
+
+    /** root 执行方式：su（默认）或 mtksu（临时 root，二进制由用户上传） */
+    public static String rootMethod(Context c) {
+        String m = sp(c).getString(ROOT_METHOD, "su");
+        return "mtksu".equals(m) ? "mtksu" : "su";
+    }
 
     public static SharedPreferences sp(Context c) {
         return PreferenceManager.getDefaultSharedPreferences(c.getApplicationContext());

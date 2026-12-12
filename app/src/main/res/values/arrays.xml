@@ -8,4 +8,13 @@
         <item>native</item>
         <item>vendor</item>
     </string-array>
+
+    <string-array name="root_method_names">
+        <item>su（常规 root）</item>
+        <item>mtk-su（临时 root，自行上传）</item>
+    </string-array>
+    <string-array name="root_method_values">
+        <item>su</item>
+        <item>mtksu</item>
+    </string-array>
 </resources>

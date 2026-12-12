@@ -1,21 +1,45 @@
 package com.carbt.takeover.core;
 
+import android.content.Context;
+import android.os.Environment;
+
+import com.carbt.takeover.profile.ProfileRepository;
+
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 
-/** su 查找与脚本执行。必须在后台线程调用。 */
+/**
+ * root 执行。支持两种方式：
+ *  - su：常规永久 root（Magisk/SuperSU 等），查找 su 二进制。
+ *  - mtksu：临时 root（mtk-su，CVE-2020-0069），二进制由用户上传到 /sdcard/CarBtTakeover/mtk-su。
+ * 方式由 Prefs.rootMethod 决定。必须在后台线程调用。
+ */
 public final class RootShell {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final String[] CANDIDATES = {
             "/system/xbin/su", "/system/bin/su", "/sbin/su", "/su/bin/su", "/system/sbin/su", "su"
     };
+    public static final String MTKSU_NAME = "mtk-su";   // 放在 /sdcard/CarBtTakeover/ 下
     private static volatile String suPath;
+    private static volatile String mtksuExec;           // 拷贝到 filesDir 后的可执行路径
+    private static volatile Context appCtx;
 
     private RootShell() {}
+
+    /** 任一入口 Activity/Service 启动时调用一次，供 mtk-su 拷贝二进制、读取设置用。 */
+    public static void init(Context c) {
+        if (appCtx == null && c != null) appCtx = c.getApplicationContext();
+    }
+
+    private static String method() {
+        return appCtx == null ? "su" : Prefs.rootMethod(appCtx);
+    }
 
     public static class Result {
         public int exitCode = -1;
@@ -53,7 +77,63 @@ public final class RootShell {
         return null;
     }
 
+    public static String currentMethod() { return method(); }
+
+    /** mtk-su 源文件（用户上传位置） */
+    public static File mtksuSource() {
+        return new File(new File(Environment.getExternalStorageDirectory(), ProfileRepository.SD_DIR), MTKSU_NAME);
+    }
+
+    /** 把 mtk-su 拷到可执行目录并赋权，返回可执行路径；失败返回 null。 */
+    public static synchronized String prepareMtksu() {
+        if (appCtx == null) return null;
+        if (mtksuExec != null && new File(mtksuExec).exists()) return mtksuExec;
+        File src = mtksuSource();
+        if (!src.exists() || src.length() == 0) return null;
+        File dst = new File(appCtx.getFilesDir(), MTKSU_NAME);
+        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+        } catch (IOException e) {
+            return null;
+        }
+        dst.setReadable(true, false);
+        dst.setExecutable(true, false);
+        mtksuExec = dst.getAbsolutePath();
+        return mtksuExec;
+    }
+
+    /** 确认 root 可用。成功返回 null，失败返回原因（给界面提示）。 */
+    public static String ensureRoot(int timeoutSec) {
+        if ("mtksu".equals(method())) {
+            String exec = prepareMtksu();
+            if (exec == null) return "未找到 mtk-su，请上传到 /sdcard/" + ProfileRepository.SD_DIR + "/" + MTKSU_NAME;
+            Result r = exec(new String[]{exec, "-c", "id"}, null, timeoutSec);
+            if (r.exitCode == 0 && r.out.contains("uid=0")) return null;
+            return "mtk-su 提权失败（可能不支持该机型）：" + r.describe();
+        }
+        return findSu(timeoutSec) == null ? "没有可用的 root，或授权被拒绝" : null;
+    }
+
     public static Result runScript(String script, int timeoutSec) {
+        if ("mtksu".equals(method())) {
+            String exec = prepareMtksu();
+            if (exec == null) {
+                Result r = new Result();
+                r.error = "未找到 mtk-su，请上传到 /sdcard/" + ProfileRepository.SD_DIR + "/" + MTKSU_NAME;
+                return r;
+            }
+            File sf = new File(appCtx.getFilesDir(), "._run.sh");
+            try (FileOutputStream fo = new FileOutputStream(sf)) {
+                fo.write(script.getBytes(UTF8));
+            } catch (IOException e) {
+                Result r = new Result();
+                r.error = "写入临时脚本失败：" + e.getMessage();
+                return r;
+            }
+            return exec(new String[]{exec, "-c", "sh '" + sf.getAbsolutePath() + "'"}, null, timeoutSec);
+        }
         String su = findSu(60);
         if (su == null) {
             Result r = new Result();

@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,9 +13,11 @@ import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.carbt.takeover.BuildConfig;
 import com.carbt.takeover.R;
 import com.carbt.takeover.core.ActiveProfile;
 import com.carbt.takeover.core.Mode;
+import com.carbt.takeover.core.LogcatCapture;
 import com.carbt.takeover.core.ModeController;
 import com.carbt.takeover.core.NativeBt;
 import com.carbt.takeover.core.OpLog;
@@ -47,6 +49,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(R.layout.activity_main);
+        if (getActionBar() != null) getActionBar().setSubtitle("v" + BuildConfig.VERSION_NAME);
+        com.carbt.takeover.core.RootShell.init(this);
         cardMode = findViewById(R.id.cardMode);
         cardProgress = findViewById(R.id.cardProgress);
         tvProfile = (TextView) findViewById(R.id.tvProfile);
@@ -117,6 +121,45 @@ public class MainActivity extends Activity implements OpLog.Listener {
                 btnToggleLog.setText(logExpanded ? "收起" : "展开");
             }
         });
+        findViewById(R.id.btnCapture).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleCapture(); }
+        });
+    }
+
+    private void toggleCapture() {
+        final LogcatCapture cap = LogcatCapture.get();
+        final boolean starting = !cap.isRunning();
+        final Button b = (Button) findViewById(R.id.btnCapture);
+        b.setEnabled(false);
+        b.setText(starting ? "正在开始…" : "正在保存…");
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                if (starting) {
+                    final String err = cap.start(new File(ProfileRepository.sdDir(), "diag"));
+                    ui.post(new Runnable() { @Override public void run() {
+                        b.setEnabled(true);
+                        updateCaptureBtn();
+                        if (err != null) toast("开始失败：" + err);
+                        else toast("已开始抓日志。去做切换/开蓝牙，完成后回来点“结束并保存”");
+                    }});
+                } else {
+                    final File f = cap.stop();
+                    ui.post(new Runnable() { @Override public void run() {
+                        b.setEnabled(true);
+                        updateCaptureBtn();
+                        toast(f != null ? "已保存：" + f.getAbsolutePath() : "已停止");
+                    }});
+                }
+            }
+        });
+    }
+
+    private void updateCaptureBtn() {
+        Button b = (Button) findViewById(R.id.btnCapture);
+        boolean r = LogcatCapture.get().isRunning();
+        b.setText(r ? "■ 结束并保存日志" : "开始抓日志（操作前点）");
+        setBg(b, r ? 0xFFEF4444 : 0xFF1F2F41, 14);
+        b.setTextColor(r ? 0xFFFFFFFF : 0xFFECF2F8);
     }
 
     private View.OnClickListener open(final Class<?> cls) {
@@ -131,6 +174,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         OpLog log = OpLog.get(this);
         log.addListener(this);
         tvLog.setText(log.recentText());
+        updateCaptureBtn();
         loadProfileThenRefresh();
     }
 
@@ -312,8 +356,13 @@ public class MainActivity extends Activity implements OpLog.Listener {
         tvModeHint.setText(hint.toString());
     }
 
-    private void badge(int color) {
-        cardMode.setBackgroundTintList(ColorStateList.valueOf(color));
+    private void badge(int color) { setBg(cardMode, color, 18); }
+
+    private void setBg(View v, int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
+        v.setBackground(g);
     }
 
     private void setBusy(boolean busy, String stage) {

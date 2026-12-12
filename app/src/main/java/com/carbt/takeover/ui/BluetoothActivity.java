@@ -56,6 +56,7 @@ public class BluetoothActivity extends Activity {
         super.onCreate(b);
         setContentView(R.layout.activity_bt);
         setTitle("蓝牙设备");
+        com.carbt.takeover.core.RootShell.init(this);
         bt = new BtManager(this);
         log = OpLog.get(this);
 

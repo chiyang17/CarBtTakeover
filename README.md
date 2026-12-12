@@ -1,10 +1,10 @@
 # 车机蓝牙接管（CarBtTakeover）
 
-<img src="docs/ic_launcher_512.png" width="96" align="right" alt="图标" />
-
 在已 root 的安卓车机上，把蓝牙从厂家蓝牙栈切换到 Android 原生蓝牙（或切回去），并分别控制两边的开关。
 
 车型适配全部写在 JSON 配置里，按**分类（品牌）→ 车型**两级组织。内置吉利 GKUI19，其他车机写一个 JSON 就能加进来，不用改代码。
+
+> 参考了“蓝牙管理 v2.0”（com.binyue.btfix）的实现原理，代码是重新写的，并修掉了原版几个问题（见下文）。
 
 ## 功能
 
@@ -17,6 +17,7 @@
 - 车型导入：粘贴 JSON / 选文件 / 扫描 `/sdcard/CarBtTakeover/profiles/`；可导出、删除
 - **通用探测**（适配没有现成配置的车）：只读扫描车机蓝牙结构 → 自动判断能不能接管 → 能的话生成草稿配置；一键导出诊断包
 - **切换失败自动回滚**：切到原生失败时自动恢复厂家蓝牙，不用重启车机
+- **一键抓日志**（主界面“日志”卡片 → “开始抓日志”）：操作前点开始、操作后点结束，自动用 root 录制 logcat 并附加 dmesg，存到 /sdcard/CarBtTakeover/diag/，用于排查切换或开蓝牙失败。无需手敲命令。
 - **App 内蓝牙配对**（主界面“蓝牙设备”）：搜索、配对、连接音乐/通话、取消配对、设为可被发现。专为系统设置被删、无法配对的车机准备。搜索和配对只用标准 API；连接、可被发现、配对确认用隐藏接口，失败不影响搜索配对。配对确认弹窗若被删，会尝试自动确认（部分 ROM 需系统权限，可能失败，需上车实测）
 
 ## 通用探测：没有现成配置的车怎么办
@@ -40,9 +41,17 @@
 
 诊断包在 `/sdcard/CarBtTakeover/diag/`，里面有设备信息、自动分析结论、草稿配置、完整探测输出和最近日志，发给别人就能帮你写准确的配置。
 
-## 下载与安装
+## 系统与 root
 
-不想自己编译：仓库根目录有已签名的 debug 包 [`CarBtTakeover-0.1.0-debug-signed.apk`](CarBtTakeover-0.1.0-debug-signed.apk)，直接装到车机上即可（Android 5.x 起）。需要 root。
+- 支持 Android 4.3 ~ 5.x（minSdk 18，targetSdk 22）。同一个包即可，主题/控件已按版本自动适配。
+- Root 方式在「设置 → 提权方式」里选：
+  - su（默认）：常规永久 root（Magisk/SuperSU 等）。
+  - mtk-su：临时 root（CVE-2020-0069），不用永久 root。把对应机型的 mtk-su 二进制放到 `/sdcard/CarBtTakeover/mtk-su`（文件名就叫 mtk-su），App 会自动拷到可执行目录并调用。重启后失效、每次操作自动重新提权；只支持 mtk-su 覆盖的那批 MTK 机型。
+  两种方式对切换/探测/配对/抓日志都通用，脚本不变。
+
+## 下载
+
+已签名的 debug 包：[`CarBtTakeover-0.4.0-debug-signed.apk`](CarBtTakeover-0.4.0-debug-signed.apk)，支持 Android 4.3 及以上，需要 root。也可以按下面步骤自己编译。
 
 ## 编译
 
@@ -60,7 +69,7 @@
 ## 使用
 
 1. 安装后**先手动打开一次**（Android 要求应用被打开过才能收到开机广播）
-2. 首次操作会弹出 su 授权，请允许（建议选“永久允许”）
+2. 首次操作会弹出 su 授权，请允许（建议选“永久允许”）。如果用的是 mtk-su 临时 root，先在“设置 → 提权方式”里切换，并上传 mtk-su 二进制
 3. 确认顶部车型正确（或点“选择车型”）
 4. 点“切到原生蓝牙”，等待 10–30 秒
 5. 用手机搜索车机蓝牙
@@ -85,7 +94,8 @@ app/src/main/
 │   │   ├─ BtState            检测输出解析
 │   │   ├─ ModeDetector       模式判定（与原 APK 逻辑等价，并支持无厂家包的车型）
 │   │   ├─ ModeController     切换状态机（确认、重试、中止、失败时记录各层状态）
-│   │   ├─ RootShell          su 查找与执行（超时、stdout/stderr 分开记录）
+│   │   ├─ RootShell          root 执行：su 查找 / mtk-su 临时提权（超时、stdout/stderr 分开记录）
+│   │   ├─ LogcatCapture      一键抓 logcat + dmesg
 │   │   ├─ NativeBt           原生蓝牙开关与轮询
 │   │   ├─ OpLog              日志
 │   │   ├─ Prefs / ActiveProfile

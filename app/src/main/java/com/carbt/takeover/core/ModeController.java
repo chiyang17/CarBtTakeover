@@ -71,6 +71,7 @@ public class ModeController {
         this.p = p;
         this.log = OpLog.get(c);
         this.vendor = VendorDriverFactory.create(c, p);
+        RootShell.init(c);
     }
 
     public ModeController setProgress(Progress pr) { this.progress = pr; return this; }
@@ -336,9 +337,9 @@ public class ModeController {
 
     private Result checkRoot() {
         stage("检查 root（首次会弹出授权，请点允许）");
-        String su = RootShell.findSu(60);
-        if (su == null) return fail("root", "没有可用的 root，或授权被拒绝");
-        log.i("root 可用：" + su);
+        String err = RootShell.ensureRoot(60);
+        if (err != null) return fail("root", err);
+        log.i("root 可用（" + RootShell.currentMethod() + "）");
         return null;
     }
 

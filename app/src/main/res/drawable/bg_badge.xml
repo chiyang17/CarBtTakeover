@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 纯色圆角，颜色由代码用 backgroundTint 设置（按当前模式变色），带点击水波 -->
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/ripple">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="#FFFFFF" />
-            <corners android:radius="18dp" />
-        </shape>
-    </item>
-</ripple>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#2A3B4D" />
+    <corners android:radius="18dp" />
+</shape>

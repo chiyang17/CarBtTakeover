@@ -81,7 +81,7 @@
             android:id="@+id/btnScan"
             style="@style/BtnToggle"
             android:layout_width="wrap_content"
-            android:backgroundTint="@color/accent"
+            android:background="@drawable/btn_accent"
             android:paddingLeft="22dp"
             android:paddingRight="22dp"
             android:text="搜索" />
