@@ -1,13 +1,8 @@
 package com.carbt.takeover.core;
 
 import android.content.Context;
-import android.os.Environment;
-
-import com.carbt.takeover.profile.ProfileRepository;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -16,7 +11,7 @@ import java.nio.charset.Charset;
 /**
  * root 执行。支持两种方式：
  *  - su：常规永久 root（Magisk/SuperSU 等），查找 su 二进制。
- *  - mtksu：临时 root（mtk-su，CVE-2020-0069），二进制由用户上传到 /sdcard/CarBtTakeover/mtk-su。
+ *  - mtksu：临时 root（mtk-su，CVE-2020-0069），用户自行放到 /data/local/tmp/mtk-su，软件只调用不拷贝。
  * 方式由 Prefs.rootMethod 决定。必须在后台线程调用。
  */
 public final class RootShell {
@@ -25,14 +20,15 @@ public final class RootShell {
     private static final String[] CANDIDATES = {
             "/system/xbin/su", "/system/bin/su", "/sbin/su", "/su/bin/su", "/system/sbin/su", "su"
     };
-    public static final String MTKSU_NAME = "mtk-su";   // 放在 /sdcard/CarBtTakeover/ 下
+    public static final String MTKSU_NAME = "mtk-su";
+    // 用户自行放置并赋可执行权限（adb push + chmod 755），软件只调用，不负责拷贝
+    public static final String MTKSU_PATH = "/data/local/tmp/mtk-su";
     private static volatile String suPath;
-    private static volatile String mtksuExec;           // 拷贝到 filesDir 后的可执行路径
     private static volatile Context appCtx;
 
     private RootShell() {}
 
-    /** 任一入口 Activity/Service 启动时调用一次，供 mtk-su 拷贝二进制、读取设置用。 */
+    /** 任一入口 Activity/Service 启动时调用一次，供读取设置（root 方式）用。 */
     public static void init(Context c) {
         if (appCtx == null && c != null) appCtx = c.getApplicationContext();
     }
@@ -79,38 +75,25 @@ public final class RootShell {
 
     public static String currentMethod() { return method(); }
 
-    /** mtk-su 源文件（用户上传位置） */
-    public static File mtksuSource() {
-        return new File(new File(Environment.getExternalStorageDirectory(), ProfileRepository.SD_DIR), MTKSU_NAME);
-    }
-
-    /** 把 mtk-su 拷到可执行目录并赋权，返回可执行路径；失败返回 null。 */
-    public static synchronized String prepareMtksu() {
-        if (appCtx == null) return null;
-        if (mtksuExec != null && new File(mtksuExec).exists()) return mtksuExec;
-        File src = mtksuSource();
-        if (!src.exists() || src.length() == 0) return null;
-        File dst = new File(appCtx.getFilesDir(), MTKSU_NAME);
-        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] b = new byte[8192];
-            int n;
-            while ((n = in.read(b)) > 0) out.write(b, 0, n);
-        } catch (IOException e) {
-            return null;
-        }
-        dst.setReadable(true, false);
-        dst.setExecutable(true, false);
-        mtksuExec = dst.getAbsolutePath();
-        return mtksuExec;
+    /**
+     * 直接使用用户放在 /data/local/tmp/mtk-su 的二进制（软件不负责拷贝）。
+     * 存在则返回其路径；不存在返回 null。
+     */
+    public static String prepareMtksu() {
+        File f = new File(MTKSU_PATH);
+        if (!f.exists() || f.length() == 0) return null;
+        try { f.setExecutable(true, false); } catch (Throwable ignore) {}
+        return MTKSU_PATH;
     }
 
     /** 确认 root 可用。成功返回 null，失败返回原因（给界面提示）。 */
     public static String ensureRoot(int timeoutSec) {
         if ("mtksu".equals(method())) {
             String exec = prepareMtksu();
-            if (exec == null) return "未找到 mtk-su，请上传到 /sdcard/" + ProfileRepository.SD_DIR + "/" + MTKSU_NAME;
-            Result r = exec(new String[]{exec, "-c", "id"}, null, timeoutSec);
-            if (r.exitCode == 0 && r.out.contains("uid=0")) return null;
+            if (exec == null) return "未找到 mtk-su，请放到 " + MTKSU_PATH + " 并赋可执行权限（adb push 后 chmod 755）";
+            // mtk-su 是交互式 root shell：启动后从 stdin 喂命令（而非 -c），在自身目录下运行
+            Result r = exec(new String[]{exec}, "id\nexit\n", timeoutSec, new File(exec).getParentFile());
+            if (r.out.contains("uid=0")) return null;
             return "mtk-su 提权失败（可能不支持该机型）：" + r.describe();
         }
         return findSu(timeoutSec) == null ? "没有可用的 root，或授权被拒绝" : null;
@@ -121,18 +104,11 @@ public final class RootShell {
             String exec = prepareMtksu();
             if (exec == null) {
                 Result r = new Result();
-                r.error = "未找到 mtk-su，请上传到 /sdcard/" + ProfileRepository.SD_DIR + "/" + MTKSU_NAME;
+                r.error = "未找到 mtk-su，请放到 " + MTKSU_PATH + " 并赋可执行权限（adb push 后 chmod 755）";
                 return r;
             }
-            File sf = new File(appCtx.getFilesDir(), "._run.sh");
-            try (FileOutputStream fo = new FileOutputStream(sf)) {
-                fo.write(script.getBytes(UTF8));
-            } catch (IOException e) {
-                Result r = new Result();
-                r.error = "写入临时脚本失败：" + e.getMessage();
-                return r;
-            }
-            return exec(new String[]{exec, "-c", "sh '" + sf.getAbsolutePath() + "'"}, null, timeoutSec);
+            // 和 su 一样：启动 mtk-su → 往 stdin 喂脚本 → exit；在 mtk-su 所在目录下运行
+            return exec(new String[]{exec}, script + "\nexit\n", timeoutSec, new File(exec).getParentFile());
         }
         String su = findSu(60);
         if (su == null) {
@@ -144,10 +120,16 @@ public final class RootShell {
     }
 
     public static Result exec(String[] cmd, String stdin, int timeoutSec) {
+        return exec(cmd, stdin, timeoutSec, null);
+    }
+
+    public static Result exec(String[] cmd, String stdin, int timeoutSec, File workDir) {
         final Result r = new Result();
         final Process p;
         try {
-            p = new ProcessBuilder(cmd).start();
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            if (workDir != null) pb.directory(workDir);
+            p = pb.start();
         } catch (IOException e) {
             r.error = e.getMessage();
             return r;

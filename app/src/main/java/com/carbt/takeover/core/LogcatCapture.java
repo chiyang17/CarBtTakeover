@@ -65,28 +65,29 @@ public final class LogcatCapture {
         }
         String capPath = cap.getAbsolutePath().replace("'", "'\\''");
 
+        // mtk-su 和 su 一样是交互式 root shell：启动后从 stdin 喂命令（不是 -c），mtk-su 还要在自身目录下运行
         String[] argv;
-        String stdin;
+        File workDir = null;
         if ("mtksu".equals(RootShell.currentMethod())) {
             String exec = RootShell.prepareMtksu();
-            if (exec == null) return "未找到 mtk-su，请上传到 /sdcard/" + com.carbt.takeover.profile.ProfileRepository.SD_DIR + "/" + RootShell.MTKSU_NAME;
-            argv = new String[]{exec, "-c", "sh '" + capPath + "'"};
-            stdin = null;
+            if (exec == null) return "未找到 mtk-su，请放到 " + RootShell.MTKSU_PATH + " 并赋可执行权限";
+            argv = new String[]{exec};
+            workDir = new File(exec).getParentFile();
         } else {
             String su = RootShell.findSu(60);
             if (su == null) return "没有可用的 root（su）";
             argv = new String[]{su};
-            stdin = "sh '" + capPath + "'\n";
         }
+        String stdin = "sh '" + capPath + "'\n";
 
         try {
-            proc = new ProcessBuilder(argv).redirectErrorStream(true).start();
-            if (stdin != null) {
-                OutputStream os = proc.getOutputStream();
-                os.write(stdin.getBytes(UTF8));
-                os.flush();
-                os.close();
-            }
+            ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true);
+            if (workDir != null) pb.directory(workDir);
+            proc = pb.start();
+            OutputStream os = proc.getOutputStream();
+            os.write(stdin.getBytes(UTF8));
+            os.flush();
+            os.close();
         } catch (Exception e) {
             proc = null;
             return "启动失败：" + e.getMessage();
