@@ -43,6 +43,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
     private TextView tvProfile, tvMode, tvModeHint, tvStage, tvState, tvLog, tvVendorSection;
     private Button btnToggleState, btnToggleLog;
     private Button[] actionButtons;
+    private Mode lastMode = Mode.UNKNOWN;   // 最近一次检测到的模式，用于智能决定“打开原生蓝牙”的行为
     private boolean stateExpanded, logExpanded;
 
     @Override
@@ -90,7 +91,12 @@ public class MainActivity extends Activity implements OpLog.Listener {
             @Override public void onClick(View v) { run(Op.VENDOR_OFF); }
         });
         nOn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { run(Op.NATIVE_ON); }
+            @Override public void onClick(View v) {
+                // 已是原生模式才直接 enable；否则先做完整切换（建节点/起 mtkbt），再开——
+                // 否则从厂家/混合状态直接 enable 永远失败
+                if (lastMode == Mode.NATIVE) run(Op.NATIVE_ON);
+                else confirmSwitch(true);
+            }
         });
         nOff.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { run(Op.NATIVE_OFF); }
@@ -334,9 +340,11 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private void showStatus(ModeController.Status s) {
         if (profile == null) return;
+        lastMode = s.mode;
         tvState.setText(s.text(profile));
         if (!stateExpanded) { /* 保持折叠，内容已更新 */ }
         if (s.rootError != null) {
+            lastMode = Mode.UNKNOWN;
             tvMode.setText("无法检测");
             tvModeHint.setText(s.rootError);
             badge(0xFF7A2323);
@@ -348,6 +356,11 @@ public class MainActivity extends Activity implements OpLog.Listener {
             case NATIVE: badge(0xFF1E7D4F); break;
             case VENDOR: badge(0xFF245C9E); break;
             default: badge(0xFF8A5A12);
+        }
+        if (s.mode == Mode.UNKNOWN && !profile.nativeOnly) {
+            // 半切换状态：两边蓝牙都可能用不了，引导用户做完整切换或切回
+            tvModeHint.setText("半切换状态：请点“切到原生蓝牙”或“切回" + profile.vendor.label + "”");
+            return;
         }
         StringBuilder hint = new StringBuilder();
         if (s.nativeEnabled != null) hint.append("原生 ").append(s.nativeEnabled ? "开" : "关");
