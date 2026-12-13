@@ -12,8 +12,8 @@ android {
         // 车机多为 Android 5.x，保持 22：运行时不弹权限、BluetoothAdapter.enable() 可直接调用
         //noinspection ExpiredTargetSdkVersion
         targetSdk 22
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName '0.4.1'
     }
 
     buildTypes {

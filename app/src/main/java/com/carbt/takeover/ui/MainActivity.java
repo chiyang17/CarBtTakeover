@@ -21,6 +21,7 @@ import com.carbt.takeover.core.LogcatCapture;
 import com.carbt.takeover.core.ModeController;
 import com.carbt.takeover.core.NativeBt;
 import com.carbt.takeover.core.OpLog;
+import com.carbt.takeover.core.RootShell;
 import com.carbt.takeover.profile.ProfileRepository;
 import com.carbt.takeover.profile.VehicleProfile;
 
@@ -307,7 +308,9 @@ public class MainActivity extends Activity implements OpLog.Listener {
                         setBusy(false, null);
                         showStatus(s);
                         bindProfile();
-                        resultDialog(r);
+                        // 切回厂家蓝牙成功后，提示可选重启（部分车机切回后需重启才能完全恢复）
+                        if (op == Op.TO_VENDOR && r.ok) promptRebootAfterRestore(r);
+                        else resultDialog(r);
                     }
                 });
             }
@@ -324,6 +327,32 @@ public class MainActivity extends Activity implements OpLog.Listener {
                     .setPositiveButton("好", null)
                     .show();
         }
+    }
+
+    /** 切回厂家蓝牙成功后调用：提示可选重启。部分车机（如 GKUI）切回后，
+     *  厂家蓝牙需要重启车机重新初始化芯片才能完全恢复，故给出建议但不强制。 */
+    private void promptRebootAfterRestore(ModeController.Result r) {
+        String label = profile != null ? profile.vendor.label : "厂家蓝牙";
+        new AlertDialog.Builder(this)
+                .setTitle("已切回" + label)
+                .setMessage(r.message
+                        + "\n\n部分车机切回后，" + label + "需要重启车机才能完全恢复（蓝牙芯片重新初始化）。"
+                        + "如果" + label + "暂时搜不到/连不上设备，重启一次即可。是否现在重启？")
+                .setPositiveButton("立即重启", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { doReboot(); }
+                })
+                .setNegativeButton("稍后手动重启", null)
+                .show();
+    }
+
+    private void doReboot() {
+        toast("正在重启车机…");
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                // reboot 会直接触发重启，进程随即被终止，一般收不到返回结果
+                RootShell.runScript("sync; reboot || svc power reboot || setprop sys.powerctl reboot", 12);
+            }
+        });
     }
 
     private void refreshStatus() {
