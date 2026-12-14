@@ -57,6 +57,33 @@ public final class ScriptBuilder {
 
         appendHook(sb, p.scripts.preSwitchNative);
 
+        // 解冻 + 预热（内置 Link2SD「解冻」效果）：
+        // 厂家包若被冻结（pm disable-user），开机时厂家服务没跑过，MTK combo 芯片可能从未初始化，
+        // 这时直接交接给原生会 enable 超时。故先 pm enable 把厂家包启用回来，让厂家服务跑一次
+        // 把芯片初始化好（等厂家节点出现），再往下 disable+stop 交接给原生。只在检测到冻结时触发。
+        if (!p.vendor.packages.isEmpty()) {
+            sb.append("echo STEP=unfreeze_vendor_pkg\n");
+            sb.append("NL='\n'\n");
+            sb.append("DIS=\"$NL$(pm list packages -d 2>/dev/null)$NL\"\n");
+            sb.append("FROZEN=0\n");
+            for (String pkg : p.vendor.packages) {
+                sb.append("case \"$DIS\" in *\"${NL}package:").append(pkg)
+                        .append("${NL}\"*) FROZEN=1; pm enable ").append(q(pkg)).append(" >/dev/null 2>&1;; esac\n");
+            }
+            sb.append("if [ \"$FROZEN\" = 1 ]; then\n");
+            sb.append("echo VENDOR_WAS_FROZEN=1\n");
+            if (p.vendor.service != null) {
+                sb.append("start ").append(q(p.vendor.service)).append('\n');
+                appendWait(sb, "[ \"$(getprop init.svc." + p.vendor.service + ")\" = running ]", wait);
+            }
+            if (p.vendor.node != null) {
+                appendWait(sb, "[ -e " + q(p.vendor.node) + " ]", wait);
+                sb.append("echo \"VENDOR_NODE_PRIMED=$([ -e ").append(q(p.vendor.node)).append(" ] && echo 1 || echo 0)\"\n");
+            }
+            sb.append("sleep 1\n");   // 给芯片初始化留点余量
+            sb.append("fi\n");
+        }
+
         if (!p.vendor.packages.isEmpty()) {
             sb.append("echo STEP=disable_vendor_pkg\n");
             for (String pkg : p.vendor.packages) sb.append("pm disable ").append(q(pkg)).append(" >/dev/null 2>&1\n");
