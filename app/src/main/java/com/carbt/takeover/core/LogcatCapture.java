@@ -42,6 +42,15 @@ public final class LogcatCapture {
 
     public File currentFile() { return file; }
 
+    /** 等后台 logcat 真正跑起来（拿到 pid）。mtk-su 启动较慢，不等的话操作开头的日志会漏。 */
+    public boolean awaitStarted(long timeoutMs) {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (logcatPid == null && running && System.currentTimeMillis() < end) {
+            try { Thread.sleep(100); } catch (InterruptedException e) { break; }
+        }
+        return logcatPid != null;
+    }
+
     /** 开始录制，返回错误信息；成功返回 null。 */
     public synchronized String start(File dir) {
         if (running) return "已在抓取中";

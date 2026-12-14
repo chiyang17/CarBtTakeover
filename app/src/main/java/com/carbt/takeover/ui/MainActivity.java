@@ -16,6 +16,7 @@ import android.widget.Toast;
 import com.carbt.takeover.BuildConfig;
 import com.carbt.takeover.R;
 import com.carbt.takeover.core.ActiveProfile;
+import com.carbt.takeover.core.FeedbackBundle;
 import com.carbt.takeover.core.Mode;
 import com.carbt.takeover.core.LogcatCapture;
 import com.carbt.takeover.core.ModeController;
@@ -135,8 +136,72 @@ public class MainActivity extends Activity implements OpLog.Listener {
         findViewById(R.id.btnCapture).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleCapture(); }
         });
+        findViewById(R.id.btnFeedback).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { exportFeedback(); }
+        });
 
         maybeShowFirstRunGuide();
+    }
+
+    // ------------------------------------------------------------------ 反馈包
+
+    private void exportFeedback() {
+        if (ModeController.isBusy()) { toast("有操作正在进行，完成后再导出"); return; }
+        if (LogcatCapture.get().isRunning()) { toast("请先点“结束并保存日志”，再导出反馈包"); return; }
+        final Button b = (Button) findViewById(R.id.btnFeedback);
+        b.setEnabled(false);
+        b.setText("正在生成反馈包…（约 10–30 秒）");
+        final VehicleProfile p = profile;
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                File f = null;
+                String err = null;
+                try {
+                    f = FeedbackBundle.build(MainActivity.this, p);
+                } catch (Exception e) {
+                    err = e.getMessage();
+                    OpLog.get(MainActivity.this).e("反馈包生成失败：" + e);
+                }
+                final File out = f;
+                final String error = err;
+                ui.post(new Runnable() { @Override public void run() {
+                    b.setEnabled(true);
+                    b.setText("导出反馈包（出问题时发给开发者）");
+                    if (out == null) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("生成失败")
+                                .setMessage(String.valueOf(error))
+                                .setPositiveButton("好", null)
+                                .show();
+                    } else {
+                        showFeedbackDone(out);
+                    }
+                }});
+            }
+        });
+    }
+
+    private void showFeedbackDone(final File f) {
+        new AlertDialog.Builder(this)
+                .setTitle("反馈包已生成")
+                .setMessage("文件位置：\n" + f.getAbsolutePath()
+                        + "\n\n把这个 zip 文件发给开发者就行（用文件管理器分享，或拷到 U 盘）。"
+                        + "\n\n里面有：车机型号与系统版本、蓝牙探测结果、当前车型配置、操作记录、最近几次切换时的系统日志。"
+                        + "系统日志里可能带有蓝牙设备的名称和地址。")
+                .setPositiveButton("好", null)
+                .setNeutralButton("分享…", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        try {
+                            Intent send = new Intent(Intent.ACTION_SEND);
+                            send.setType("application/zip");
+                            send.putExtra(Intent.EXTRA_STREAM, android.net.Uri.fromFile(f));
+                            startActivity(Intent.createChooser(send, "发送反馈包"));
+                        } catch (Exception e) {
+                            toast("这台车机没有可用的分享应用，请用文件管理器找到上面的文件");
+                        }
+                    }
+                })
+                .show();
     }
 
     // ------------------------------------------------------------------ 帮助 / 首次引导
@@ -179,9 +244,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
                 + "· 原生 / 厂家 的「开·关」：只是开关当前这套蓝牙，不做切换。平时不用管，调试才用\n"
                 + "· 刷新 / 点状态卡片：重新读当前是哪套蓝牙在用\n\n"
                 + "【连不上或切换失败怎么办】\n"
-                + "1. 点下方「开始抓日志」\n"
-                + "2. 再去做切换 / 开蓝牙的操作\n"
-                + "3. 点「结束并保存」，把日志发给开发者\n"
+                + "切换和开蓝牙时，App 会自动记录日志。出问题后点下方「导出反馈包」，"
+                + "把生成的 zip 文件发给开发者就行。\n"
                 + "实在不行，重启车机一般能恢复到切换前。";
         new AlertDialog.Builder(this)
                 .setTitle("使用帮助")
@@ -342,9 +406,24 @@ public class MainActivity extends Activity implements OpLog.Listener {
             return;
         }
         final VehicleProfile p = profile;
+        // 切换和「开」操作最容易出问题：自动在后台抓日志，失败了直接导出反馈包就行，不用用户记得先点开始
+        final boolean autoCapture = op == Op.TO_NATIVE || op == Op.TO_VENDOR
+                || op == Op.NATIVE_ON || op == Op.VENDOR_ON;
         setBusy(true, "准备中…");
         WORKER.execute(new Runnable() {
             @Override public void run() {
+                LogcatCapture cap = LogcatCapture.get();
+                boolean capStarted = false;
+                if (autoCapture && !cap.isRunning()) {   // 用户正在手动抓取时不重复抓
+                    ui.post(new Runnable() { @Override public void run() { tvStage.setText("开始记录日志…"); } });
+                    String err = cap.start(FeedbackBundle.autoCaptureDir());
+                    if (err == null) {
+                        capStarted = true;
+                        cap.awaitStarted(8000);
+                    } else {
+                        OpLog.get(MainActivity.this).w("自动抓日志未能启动：" + err);
+                    }
+                }
                 ModeController mc = new ModeController(MainActivity.this, p).setProgress(new ModeController.Progress() {
                     @Override public void onStage(final String stage) {
                         ui.post(new Runnable() { @Override public void run() { tvStage.setText(stage); } });
@@ -360,6 +439,12 @@ public class MainActivity extends Activity implements OpLog.Listener {
                     default: r = mc.setNativeBt(false); break;
                 }
                 final ModeController.Status s = mc.readStatus();
+                if (capStarted) {
+                    ui.post(new Runnable() { @Override public void run() { tvStage.setText("保存日志…"); } });
+                    File f = cap.stop();
+                    FeedbackBundle.pruneAutoCaptures();
+                    if (f != null) OpLog.get(MainActivity.this).i("本次操作日志已自动保存：" + f.getAbsolutePath());
+                }
                 ui.post(new Runnable() {
                     @Override public void run() {
                         setBusy(false, null);
