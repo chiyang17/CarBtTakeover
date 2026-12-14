@@ -1,9 +1,13 @@
 package com.carbt.takeover.probe;
 
 import android.bluetooth.BluetoothAdapter;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 
@@ -19,6 +23,7 @@ import java.nio.charset.Charset;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -51,7 +56,9 @@ public final class Prober {
             return o;
         }
         o.result = ProbeResult.parse(o.shell.out);
+        boolean pkgsFromApp = fillPackagesIfEmpty(c, o.result);
         o.app = appSide(c, o.result, o.time);
+        o.app.packagesFromApp = pkgsFromApp;
         o.analysis = ProbeAnalyzer.analyze(o.result, o.app);
         log.i("探测结论：" + o.analysis.kind.title);
         return o;
@@ -81,7 +88,72 @@ public final class Prober {
             }
         }
         a.nforetekServices = nf;
+        checkNativeBtProgram(c, a);
         return a;
+    }
+
+    /**
+     * 老系统（如东软 4.3 车机）在 root 下跑 pm 可能什么都不输出，包列表为空会导致分析误判。
+     * 这时改用 App 自己的 PackageManager 读取（不需要 root），被禁用的包也能读到。
+     */
+    @SuppressWarnings("deprecation")
+    static boolean fillPackagesIfEmpty(Context c, ProbeResult r) {
+        if (!r.packages.isEmpty()) return false;
+        try {
+            List<ApplicationInfo> apps = c.getPackageManager().getInstalledApplications(
+                    PackageManager.GET_DISABLED_COMPONENTS | PackageManager.GET_UNINSTALLED_PACKAGES);
+            for (ApplicationInfo ai : apps) {
+                r.packages.add(ai.packageName);
+                if (!ai.enabled) r.disabledPackages.add(ai.packageName);
+            }
+            return !r.packages.isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 原生蓝牙能不能打开，首先要有一个能响应 android.bluetooth.IBluetooth 的服务
+     * （标准系统里是 com.android.bluetooth 的 AdapterService），系统蓝牙管理服务就是绑定它来开蓝牙的。
+     * 找不到或被禁用时，enable() 会返回 true 但什么都不发生。安卓 4.2 起才有这个独立程序。
+     */
+    @SuppressWarnings("deprecation")
+    static void checkNativeBtProgram(Context c, ProbeAnalyzer.AppSide a) {
+        if (Build.VERSION.SDK_INT < 17) return;
+        try {
+            PackageManager pm = c.getPackageManager();
+            Intent i = new Intent("android.bluetooth.IBluetooth");
+            List<ResolveInfo> all = pm.queryIntentServices(i, PackageManager.GET_DISABLED_COMPONENTS);
+            for (ResolveInfo ri : all) {
+                if (ri.serviceInfo == null) continue;
+                String name = ri.serviceInfo.packageName + "/" + ri.serviceInfo.name;
+                if (isServiceEnabled(pm, ri.serviceInfo)) a.nativeBtEnabled.add(name);
+                else a.nativeBtDisabled.add(name);
+            }
+            // 有的系统 queryIntentServices 不返回被禁用的组件，单独看一下标准蓝牙程序
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo("com.android.bluetooth", PackageManager.GET_DISABLED_COMPONENTS
+                        | PackageManager.GET_UNINSTALLED_PACKAGES);
+                a.stdBtApp = ai.enabled ? "enabled" : "disabled";
+                if (!ai.enabled && a.nativeBtEnabled.isEmpty() && a.nativeBtDisabled.isEmpty()) {
+                    a.nativeBtDisabled.add("com.android.bluetooth（整个程序被禁用）");
+                }
+            } catch (PackageManager.NameNotFoundException e) {
+                a.stdBtApp = "missing";
+            }
+            a.nativeBtChecked = true;
+        } catch (Throwable t) {
+            a.nativeBtChecked = false;
+        }
+    }
+
+    private static boolean isServiceEnabled(PackageManager pm, ServiceInfo si) {
+        if (si.applicationInfo != null && !si.applicationInfo.enabled) return false;
+        int st = pm.getComponentEnabledSetting(new ComponentName(si.packageName, si.name));
+        if (st == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                || st == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER) return false;
+        if (st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return true;
+        return si.enabled;   // 默认状态，看清单里的声明
     }
 
     /** 诊断包：设备信息 + 结论 + 原始探测输出 + 最近日志，写到 /sdcard/CarBtTakeover/diag/ */
@@ -98,6 +170,9 @@ public final class Prober {
         if (o.app != null) {
             sb.append("原生适配器：").append(o.app.adapterPresent).append('\n');
             sb.append("nForeTek 服务组件：").append(o.app.nforetekServices).append('\n');
+            sb.append("原生蓝牙程序：").append(o.app.nativeBtChecked
+                    ? "启用 " + o.app.nativeBtEnabled + "，被禁用 " + o.app.nativeBtDisabled : "未检查").append('\n');
+            if (o.app.packagesFromApp) sb.append("包列表：root 下 pm 没有输出，改由 App 读取\n");
         }
         sb.append('\n');
         if (o.error != null) sb.append("探测错误：").append(o.error).append("\n\n");

@@ -21,7 +21,8 @@ public final class ProbeAnalyzer {
     public enum Kind {
         MTK_SHARED("共用 MTK 蓝牙芯片", "厂家蓝牙和原生蓝牙用的是同一块 MTK 芯片，可以切换（和 GKUI 同类）"),
         UART_MODULE_SOC_FREE("独立蓝牙模块 + SoC 蓝牙可能空闲", "厂家蓝牙走串口独立模块，SoC 自带的 MTK 蓝牙没被占用，可以直接试着打开原生蓝牙（不需要切换），但 SoC 蓝牙可能没接天线"),
-        DUAL_RADIO("两套独立蓝牙", "厂家蓝牙用的是串口外挂模块，原生蓝牙有自己独立的芯片，两者不共用硬件。不需要切换，直接打开原生蓝牙即可，厂家蓝牙照常可用"),
+        NO_NATIVE_STACK("没有可用的原生蓝牙程序", "系统里找不到能用的原生蓝牙程序（缺失或被禁用，常见于厂家改过系统的车机），“打开原生蓝牙”不会生效，这不是切换能解决的"),
+        DUAL_RADIO("两套独立蓝牙","厂家蓝牙用的是串口外挂模块，原生蓝牙有自己独立的芯片，两者不共用硬件。不需要切换，直接打开原生蓝牙即可，厂家蓝牙照常可用"),
         UART_MODULE("厂家蓝牙走串口","厂家蓝牙进程占用了串口。可能是独立蓝牙模块（原生蓝牙无法使用，需要 USB 蓝牙），也可能是串口连接的蓝牙芯片（可以切换，但需要人工分析）"),
         NO_NATIVE("没有原生蓝牙栈", "系统里没有 Android 原生蓝牙的 HAL 和适配器，软件无法接管"),
         NATIVE_FREE("原生蓝牙未被占用", "没有发现厂家蓝牙占用硬件，可以直接用“原生蓝牙 开”试试"),
@@ -40,6 +41,15 @@ public final class ProbeAnalyzer {
         /** 含有 nForeTek 蓝牙服务组件的包 -> 服务类名 */
         public Map<String, String> nforetekServices;
         public String timestamp = "000000000000";  // yyyyMMddHHmm，用于草稿 id
+        /** root 脚本没拿到包列表（老系统上 pm 可能失败），改用 App 自己读取 */
+        public boolean packagesFromApp;
+        /** 是否检查过原生蓝牙程序（安卓 4.2+ 才有独立的蓝牙程序） */
+        public boolean nativeBtChecked;
+        /** 能响应 android.bluetooth.IBluetooth 的服务（启用中 / 被禁用），格式 包名/类名 */
+        public final List<String> nativeBtEnabled = new ArrayList<>();
+        public final List<String> nativeBtDisabled = new ArrayList<>();
+        /** 标准蓝牙程序 com.android.bluetooth：missing / disabled / enabled，未检查为 null */
+        public String stdBtApp;
     }
 
     public static class Analysis {
@@ -208,6 +218,21 @@ public final class ProbeAnalyzer {
             a.kind = Kind.UNKNOWN;
         }
 
+        // 原生蓝牙程序：系统蓝牙管理服务要绑定它才能开蓝牙。找不到可用的服务、且标准蓝牙程序缺失或被禁用时，
+        // 上面的结论都不成立（开原生蓝牙不会生效）。标准程序在但查不到服务的，只记录，不改结论，避免误伤厂家改过的正常系统。
+        if (app.nativeBtChecked) {
+            if (!app.nativeBtEnabled.isEmpty()) {
+                a.findings.add("原生蓝牙程序：" + app.nativeBtEnabled);
+            } else {
+                String std = "enabled".equals(app.stdBtApp) ? "已安装、启用"
+                        : "disabled".equals(app.stdBtApp) ? "被禁用" : "未安装";
+                a.findings.add("没找到能用的原生蓝牙服务（android.bluetooth.IBluetooth）；标准蓝牙程序 com.android.bluetooth："
+                        + std + (app.nativeBtDisabled.isEmpty() ? "" : "；被禁用的：" + app.nativeBtDisabled));
+                if (!"enabled".equals(app.stdBtApp)) a.kind = Kind.NO_NATIVE_STACK;
+            }
+        }
+        if (app.packagesFromApp) a.findings.add("root 下 pm 没有输出软件包列表，已改由 App 读取");
+
         // ---------- 3. 建议与草稿
         switch (a.kind) {
             case MTK_SHARED:
@@ -221,6 +246,19 @@ public final class ProbeAnalyzer {
                 a.advice.add("导出诊断包发给开发者确认");
                 a.draftJson = buildNativeOnlyDraft(r, app, a, "厂家蓝牙走独立串口模块，SoC 蓝牙可能空闲。只建议使用原生蓝牙开关，不要切换。");
                 break;
+            case NO_NATIVE_STACK: {
+                String disabledPkg = "disabled".equals(app.stdBtApp) ? "com.android.bluetooth"
+                        : app.nativeBtDisabled.isEmpty() ? null : pkgOf(app.nativeBtDisabled.get(0));
+                if (disabledPkg != null) {
+                    a.advice.add("原生蓝牙程序被禁用了。可以用 root 执行：pm enable " + disabledPkg + " ，然后重启车机，再探测一次");
+                    a.advice.add("启用后它可能和原车蓝牙抢同一块硬件，重新探测会告诉你需不需要切换");
+                } else {
+                    a.advice.add("这台车机的系统里没有原生蓝牙程序，原生蓝牙在这台上用不了；插 USB 蓝牙也不会生效");
+                    a.advice.add("原车蓝牙不受影响，照常使用");
+                }
+                a.advice.add("需要进一步确认的话，导出诊断包发给开发者");
+                break;
+            }
             case DUAL_RADIO:
                 a.advice.add("点“直接打开原生蓝牙”试一下，不会停厂家蓝牙，也不改任何系统文件");
                 a.advice.add("打开后手机会搜到两个蓝牙：一个是厂家模块，一个是原生蓝牙（名字见 dumpsys 里的 name）");
@@ -390,6 +428,16 @@ public final class ProbeAnalyzer {
         if (sp > 0) c = c.substring(0, sp);
         int sl = c.lastIndexOf('/');
         return sl >= 0 ? c.substring(sl + 1) : c;
+    }
+
+    /** "包名/类名" 或 "包名（说明）" → 包名 */
+    static String pkgOf(String entry) {
+        String s = entry;
+        int i = s.indexOf('/');
+        if (i > 0) s = s.substring(0, i);
+        i = s.indexOf('（');
+        if (i > 0) s = s.substring(0, i);
+        return s.trim();
     }
 
     /** 原生蓝牙 HAL 进程，如 android.hardware.bluetooth@1.0-service.unisoc */
