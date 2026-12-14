@@ -56,6 +56,7 @@ public final class ScriptBuilder {
         VehicleProfile.NativeStack n = p.nativeStack;
 
         appendHook(sb, p.scripts.preSwitchNative);
+        appendNativeUsedCheck(sb);
 
         // 解冻 + 预热（内置 Link2SD「解冻」效果）：
         // 厂家包若被冻结（pm disable-user），开机时厂家服务没跑过，MTK combo 芯片可能从未初始化，
@@ -70,7 +71,9 @@ public final class ScriptBuilder {
                 sb.append("case \"$DIS\" in *\"${NL}package:").append(pkg)
                         .append("${NL}\"*) FROZEN=1; pm enable ").append(q(pkg)).append(" >/dev/null 2>&1;; esac\n");
             }
-            sb.append("if [ \"$FROZEN\" = 1 ]; then\n");
+            // 本次开机原生碰过芯片：不预热（预热要现场启动厂家服务），包已 pm enable，直接往下走
+            sb.append("if [ \"$FROZEN\" = 1 ] && [ \"$NU\" = 1 ]; then echo VENDOR_WAS_FROZEN=1; echo VENDOR_PRIME_SKIPPED=native_used_this_boot; fi\n");
+            sb.append("if [ \"$FROZEN\" = 1 ] && [ \"$NU\" = 0 ]; then\n");
             sb.append("echo VENDOR_WAS_FROZEN=1\n");
             if (p.vendor.service != null) {
                 sb.append("start ").append(q(p.vendor.service)).append('\n');
@@ -133,6 +136,9 @@ public final class ScriptBuilder {
         if (n.service != null) {
             String s = q(n.service);
             sb.append("echo STEP=restart_native_service\n");
+            // 先写记号再启动原生：哪怕启动过程中出事，之后也不会再现场启动厂家服务
+            sb.append("cat /proc/sys/kernel/random/boot_id > ").append(NATIVE_USED_MARK).append(" 2>/dev/null || : > ")
+                    .append(NATIVE_USED_MARK).append("\n");
             sb.append("stop ").append(s).append('\n');
             sb.append("start ").append(s).append('\n');
             appendWait(sb, "[ \"$(getprop init.svc." + n.service + ")\" = running ]", wait);
@@ -167,6 +173,7 @@ public final class ScriptBuilder {
         VehicleProfile.NativeStack n = p.nativeStack;
 
         appendHook(sb, p.scripts.preRestoreVendor);
+        appendNativeUsedCheck(sb);
 
         if (n.service != null) {
             sb.append("echo STEP=stop_native_service\n");
@@ -196,6 +203,10 @@ public final class ScriptBuilder {
             sb.append("echo STEP=skip_start_vendor_service\n");
             sb.append("echo REBOOT_REQUIRED=1\n");
         } else {
+            sb.append("if [ \"$NU\" = 1 ]; then\n");
+            sb.append("echo STEP=skip_start_vendor_service\n");
+            sb.append("echo REBOOT_REQUIRED=1\n");
+            sb.append("else\n");
             if (p.vendor.service != null) {
                 sb.append("echo STEP=start_vendor_service\n");
                 sb.append("start ").append(q(p.vendor.service)).append('\n');
@@ -207,6 +218,7 @@ public final class ScriptBuilder {
             if (p.vendor.service != null) {
                 sb.append("if [ \"$(getprop init.svc.").append(p.vendor.service).append(")\" != running ]; then echo VSVC_ERR=not_running; exit 5; fi\n");
             }
+            sb.append("fi\n");
         }
 
         appendHook(sb, p.scripts.postRestoreVendor);
@@ -286,6 +298,18 @@ public final class ScriptBuilder {
     private static void appendHook(StringBuilder sb, String hook) {
         if (hook == null) return;
         sb.append("echo STEP=custom_hook\n").append(hook).append('\n');
+    }
+
+    /**
+     * “本次开机原生蓝牙碰过芯片”的记号：内容是 /proc/sys/kernel/random/boot_id（每次开机都不同），重启后自动失效。
+     * 只要本次开机原生碰过芯片，任何脚本都不现场启动厂家服务——MTK 共用芯片的车上这会导致内核崩溃（FE-6 实测）。
+     * boot_id 读不到时两边都是空，判为“碰过”，宁可多要求一次重启。
+     */
+    static final String NATIVE_USED_MARK = "/data/local/tmp/.carbt_native_used";
+
+    private static void appendNativeUsedCheck(StringBuilder sb) {
+        sb.append("NU=0; [ \"$(cat ").append(NATIVE_USED_MARK).append(" 2>/dev/null)\" = \"$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)\" ] && NU=1\n");
+        sb.append("echo \"NATIVE_USED_THIS_BOOT=$NU\"\n");
     }
 
     /** 单引号转义 */

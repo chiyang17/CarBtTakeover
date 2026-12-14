@@ -140,7 +140,29 @@ public class MainActivity extends Activity implements OpLog.Listener {
             @Override public void onClick(View v) { exportFeedback(); }
         });
 
-        maybeShowFirstRunGuide();
+        String crashedId = ModeController.checkInterruptedSwitch(this);
+        if (crashedId != null) showCrashDetected();
+        else maybeShowFirstRunGuide();
+    }
+
+    // ------------------------------------------------------------------ 卡死保护
+
+    /** 上次切换没完成车机就重启了：说明情况、提示恢复原车蓝牙 */
+    private void showCrashDetected() {
+        new AlertDialog.Builder(this)
+                .setTitle("上次切换时车机重启了")
+                .setMessage("上次切换没有完成，车机就重启了（可能卡死了）。\n\n"
+                        + "为了防止再次发生：已关闭开机自启；以后在这款车上切换前，会先提醒你确认。\n\n"
+                        + "原车蓝牙现在可能还处在被停用的状态。建议先点“恢复原车蓝牙”，再点“导出反馈包”发给开发者。")
+                .setPositiveButton("恢复原车蓝牙", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (profile == null) { toast("请先选择车型"); return; }
+                        run(Op.TO_VENDOR, true);
+                    }
+                })
+                .setNegativeButton("稍后", null)
+                .setCancelable(false)
+                .show();
     }
 
     // ------------------------------------------------------------------ 反馈包
@@ -364,12 +386,28 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private void confirmSwitch(final boolean toNative) {
         if (profile == null) return;
+        if (toNative && Prefs.profileCrashed(this, profile.id)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("⚠ 这款车切换时卡死过")
+                    .setMessage("在这款车型（" + profile.displayName() + "）上，之前切换到原生蓝牙时车机卡死重启过，"
+                            + "原因可能还没有完全解决。\n\n再试有可能再次卡死，需要重启车机才能恢复。确定要再试吗？")
+                    .setPositiveButton("仍然切换", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { showSwitchConfirm(true); }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        showSwitchConfirm(toNative);
+    }
+
+    private void showSwitchConfirm(final boolean toNative) {
         StringBuilder msg = new StringBuilder();
         msg.append(toNative
                 ? "将停用" + profile.vendor.label + "，由 Android 原生蓝牙接管同一块蓝牙硬件。"
                 : "将关闭原生蓝牙并恢复" + profile.vendor.label + "。");
         msg.append("\n\n过程需要 root，约 10–30 秒，期间请勿操作蓝牙。");
-        if (toNative && profile.rollbackOnFail) msg.append("\n切换失败会自动回滚，不用重启车机。");
+        if (toNative && profile.rollbackOnFail) msg.append("\n切换失败会自动撤销切换；部分车机撤销后要重启车机，原车蓝牙才能恢复。");
         if (!profile.verified) msg.append("\n\n⚠ 该车型配置未验证，参数可能不对。出问题时重启车机即可恢复。");
         new AlertDialog.Builder(this)
                 .setTitle(toNative ? "切换到原生蓝牙" : "切回" + profile.vendor.label)

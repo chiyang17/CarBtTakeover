@@ -50,9 +50,18 @@ public class SwitchService extends Service {
         log.i("开机自启：目标=" + target + " 延迟=" + delay + "s");
         try { Thread.sleep(delay * 1000L); } catch (InterruptedException ignore) {}
 
+        // 上次切换中途车机重启了（卡死）：这次开机不再自动切换
+        if (ModeController.checkInterruptedSwitch(this) != null) {
+            log.w("开机自启：上次切换时车机重启了，本次不自动切换");
+            return;
+        }
         VehicleProfile p = ActiveProfile.resolve(this);
         if (p == null) {
             log.e("开机自启：没有选择车型，也无法自动识别，已跳过");
+            return;
+        }
+        if (Prefs.profileCrashed(this, p.id)) {
+            log.w("开机自启：车型 " + p.id + " 切换时卡死过，不自动切换（请在 App 里手动确认后再试）");
             return;
         }
         ModeController mc = new ModeController(this, p);

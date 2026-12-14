@@ -18,6 +18,43 @@ public final class Prefs {
 
     private Prefs() {}
 
+    // ---- 卡死记录 ----
+    public static final String INFLIGHT = "switch_inflight";           // 车型id|boot_id|elapsedRealtime
+    public static final String CRASHED_PROFILES = "crashed_profiles";  // 切换时卡死过的车型 id，逗号分隔
+
+    /** 同步写入（commit）：写完才去做有风险的切换，车机随后卡死也不会丢 */
+    @android.annotation.SuppressLint("ApplySharedPref")
+    public static void setInflight(Context c, String v) {
+        if (v == null) sp(c).edit().remove(INFLIGHT).commit();
+        else sp(c).edit().putString(INFLIGHT, v).commit();
+    }
+
+    public static String inflight(Context c) { return sp(c).getString(INFLIGHT, null); }
+
+    public static boolean profileCrashed(Context c, String id) {
+        if (id == null) return false;
+        for (String s : sp(c).getString(CRASHED_PROFILES, "").split(",")) if (s.equals(id)) return true;
+        return false;
+    }
+
+    @android.annotation.SuppressLint("ApplySharedPref")
+    public static void markProfileCrashed(Context c, String id) {
+        if (id == null || id.isEmpty() || profileCrashed(c, id)) return;
+        String cur = sp(c).getString(CRASHED_PROFILES, "");
+        sp(c).edit().putString(CRASHED_PROFILES, cur.isEmpty() ? id : cur + "," + id).commit();
+    }
+
+    public static void clearProfileCrashed(Context c, String id) {
+        if (!profileCrashed(c, id)) return;
+        StringBuilder sb = new StringBuilder();
+        for (String s : sp(c).getString(CRASHED_PROFILES, "").split(",")) {
+            if (s.isEmpty() || s.equals(id)) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        sp(c).edit().putString(CRASHED_PROFILES, sb.toString()).apply();
+    }
+
     /** 首次引导是否已经展示过 */
     public static boolean guideShown(Context c) { return sp(c).getBoolean(GUIDE_SHOWN, false); }
 

@@ -69,11 +69,13 @@ public class ModeController {
     private final VehicleProfile p;
     private final OpLog log;
     private final VendorBtDriver vendor;
+    private final Context ctx;
     private Progress progress;
     private boolean scriptRan;
 
     public ModeController(Context c, VehicleProfile p) {
         this.p = p;
+        this.ctx = c.getApplicationContext();
         this.log = OpLog.get(c);
         this.vendor = VendorDriverFactory.create(c, p);
         RootShell.init(c);
@@ -119,24 +121,81 @@ public class ModeController {
     public Result switchToNative(boolean enableAfter) {
         return guarded("切换到原生蓝牙", () -> {
             if (p.nativeOnly) return fail("native_only", "该车型配置为“仅原生开关”，不支持切换");
-            scriptRan = false;
-            Result r;
+            beginInflight();
             try {
-                r = doSwitchToNative(enableAfter);
-            } catch (Exception e) {
-                // 脚本执行后出异常也要能回滚
-                r = fail(e instanceof RootException ? "root" : "exception", String.valueOf(e.getMessage()));
+                scriptRan = false;
+                Result r;
+                try {
+                    r = doSwitchToNative(enableAfter);
+                } catch (Exception e) {
+                    // 脚本执行后出异常也要能回滚
+                    r = fail(e instanceof RootException ? "root" : "exception", String.valueOf(e.getMessage()));
+                }
+                if (!r.ok && scriptRan && p.rollbackOnFail) r = rollback(r);
+                if (r.ok) Prefs.clearProfileCrashed(ctx, p.id);   // 成功过一次，取消“卡死过”的提醒
+                return r;
+            } finally {
+                endInflight();
             }
-            if (!r.ok && scriptRan && p.rollbackOnFail) return rollback(r);
-            return r;
         });
     }
 
     public Result switchToVendor(boolean force, boolean enableAfter) {
         return guarded("切回" + p.vendor.label, () -> {
             if (p.nativeOnly) return fail("native_only", "该车型配置为“仅原生开关”，不支持切换");
-            return doSwitchToVendor(force, enableAfter);
+            beginInflight();
+            try {
+                return doSwitchToVendor(force, enableAfter);
+            } finally {
+                endInflight();
+            }
         });
+    }
+
+    // ================================================================ 卡死记录
+    // 车机卡死后 App 没机会再判断，所以切换前先同步写一笔“切换进行中”，正常结束再擦掉。
+    // 下次启动发现记录还在、且已经换了一次开机（boot_id 不同），说明上次切换中途车机重启了（卡死 / 内核崩溃）。
+
+    private void beginInflight() {
+        Prefs.setInflight(ctx, p.id + "|" + bootId() + "|" + android.os.SystemClock.elapsedRealtime());
+    }
+
+    private void endInflight() {
+        Prefs.setInflight(ctx, null);
+    }
+
+    /** /proc/sys/kernel/random/boot_id：每次开机不同，普通 App 可读 */
+    static String bootId() {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/sys/kernel/random/boot_id"))) {
+            String s = br.readLine();
+            return s == null ? "" : s.trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 上次切换是否因车机重启而中断。是：记下该车型“切换时卡死过”、关闭开机自启，返回车型 id；否则返回 null。
+     * App 启动和开机自启时调用。
+     */
+    public static String checkInterruptedSwitch(Context c) {
+        String v = Prefs.inflight(c);
+        if (v == null) return null;
+        Prefs.setInflight(c, null);
+        String[] parts = v.split("\\|", -1);
+        if (parts.length < 3) return null;
+        String id = parts[0], bootThen = parts[1];
+        long elapsedThen;
+        try { elapsedThen = Long.parseLong(parts[2]); } catch (NumberFormatException e) { elapsedThen = 0; }
+        String bootNow = bootId();
+        boolean rebooted = (!bootThen.isEmpty() && !bootNow.isEmpty())
+                ? !bootThen.equals(bootNow)
+                : android.os.SystemClock.elapsedRealtime() < elapsedThen;
+        if (!rebooted) return null;   // 同一次开机里 App 被杀，不算卡死
+        Prefs.markProfileCrashed(c, id);
+        Prefs.setBootEnabled(c, false);
+        OpLog.get(c).w("检测到上次切换没有完成车机就重启了（车型 " + id + "，可能卡死了）。已关闭开机自启；以后切换这款车前会先提醒");
+        return id;
     }
 
     public Result setVendorBt(boolean on) {
@@ -233,7 +292,7 @@ public class ModeController {
             if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
                 return fail(original.stage, original.message + "；自动回滚也失败（" + firstError(r) + "），请重启车机恢复");
             }
-            if (p.vendor.restoreNeedsReboot) {
+            if (p.vendor.restoreNeedsReboot || r.out.contains("REBOOT_REQUIRED=1")) {
                 return new Result(false, original.stage, original.message + "；已撤销切换（为避免车机卡死，没有现场重启"
                         + p.vendor.label + "），请重启车机恢复" + p.vendor.label, true);
             }
@@ -279,7 +338,7 @@ public class ModeController {
         if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
             return fail("script", "恢复脚本未完成：" + firstError(r));
         }
-        if (p.vendor.restoreNeedsReboot) {
+        if (p.vendor.restoreNeedsReboot || r.out.contains("REBOOT_REQUIRED=1")) {
             return new Result(true, "done", "已恢复" + p.vendor.label + "的配置。原生蓝牙用过蓝牙芯片，需要重启车机，"
                     + p.vendor.label + "才能正常恢复", true);
         }
