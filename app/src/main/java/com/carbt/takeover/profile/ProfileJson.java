@@ -54,6 +54,7 @@ public final class ProfileJson {
             p.vendor.service = optStr(v, "service");
             p.vendor.process = optStr(v, "process");
             p.vendor.node = optStr(v, "node");
+            p.vendor.restoreNeedsReboot = v.optBoolean("restoreNeedsReboot", p.vendor.restoreNeedsReboot);
             JSONObject d = v.optJSONObject("driver");
             if (d != null) {
                 VehicleProfile.Driver dr = p.vendor.driver;
@@ -94,6 +95,7 @@ public final class ProfileJson {
             p.timing.scriptTimeoutSec = t.optInt("scriptTimeoutSec", p.timing.scriptTimeoutSec);
             p.timing.nativePollCount = t.optInt("nativePollCount", p.timing.nativePollCount);
             p.timing.nativePollMs = t.optInt("nativePollMs", p.timing.nativePollMs);
+            p.timing.vendorOffSettleSec = t.optInt("vendorOffSettleSec", p.timing.vendorOffSettleSec);
         }
 
         JSONObject s = o.optJSONObject("scripts");

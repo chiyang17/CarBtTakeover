@@ -23,11 +23,16 @@ public class ModeController {
         public final boolean ok;
         public final String stage;
         public final String message;
+        /** 需要重启车机才能恢复原车蓝牙（切回/回滚时没有现场启动厂家服务） */
+        public final boolean needReboot;
 
-        Result(boolean ok, String stage, String message) {
+        Result(boolean ok, String stage, String message) { this(ok, stage, message, false); }
+
+        Result(boolean ok, String stage, String message, boolean needReboot) {
             this.ok = ok;
             this.stage = stage;
             this.message = message;
+            this.needReboot = needReboot;
         }
 
         static Result ok(String msg) { return new Result(true, "done", msg); }
@@ -168,6 +173,13 @@ public class ModeController {
                     if (!off && mode == Mode.VENDOR) {
                         return fail("vendor_off", p.vendor.label + "关闭未确认，已中止（避免直接停服务导致硬件状态异常）");
                     }
+                    // 厂家接口“已关闭”只是开关状态变了，厂家栈还在异步断开已连的手机、关闭通话语音通道。
+                    // FE-6 上断开一部已连手机要 4 秒多，没收尾就停服务、再让原生接手，芯片会处于异常状态。
+                    int settle = p.timing.vendorOffSettleSec;
+                    if (off && settle > 0) {
+                        stage("等待" + p.vendor.label + "断开设备、释放芯片（" + settle + " 秒）");
+                        Thread.sleep(settle * 1000L);
+                    }
                 } catch (VendorBtDriver.DriverException e) {
                     // 厂家接口不可用（例如厂家蓝牙组件已损坏、绑定就崩溃）时，没法先“正常关闭”厂家蓝牙。
                     // 不再中止：直接做服务级切换。切换脚本会先确认厂家进程全部退出、芯片节点无人占用才启动原生，
@@ -221,6 +233,10 @@ public class ModeController {
             if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
                 return fail(original.stage, original.message + "；自动回滚也失败（" + firstError(r) + "），请重启车机恢复");
             }
+            if (p.vendor.restoreNeedsReboot) {
+                return new Result(false, original.stage, original.message + "；已撤销切换（为避免车机卡死，没有现场重启"
+                        + p.vendor.label + "），请重启车机恢复" + p.vendor.label, true);
+            }
             Mode m = ModeDetector.decide(detect(), p);
             if (m != Mode.VENDOR) {
                 return fail(original.stage, original.message + "；已执行回滚，但模式为 " + m.label + "，建议重启车机");
@@ -262,6 +278,10 @@ public class ModeController {
         com.carbt.takeover.vendor.NforetekAidlDriver.resetBreaker();
         if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
             return fail("script", "恢复脚本未完成：" + firstError(r));
+        }
+        if (p.vendor.restoreNeedsReboot) {
+            return new Result(true, "done", "已恢复" + p.vendor.label + "的配置。原生蓝牙用过蓝牙芯片，需要重启车机，"
+                    + p.vendor.label + "才能正常恢复", true);
         }
 
         stage("复核模式");

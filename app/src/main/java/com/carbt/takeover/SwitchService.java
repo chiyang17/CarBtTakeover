@@ -60,6 +60,11 @@ public class SwitchService extends Service {
                 ? mc.switchToVendor(false, Prefs.bootEnableBt(this))
                 : mc.switchToNative(Prefs.bootEnableBt(this));
         log.i("开机自启结果：" + r);
+        // 开机自动切原生失败、且需要重启才能恢复原车蓝牙：关掉开机自启，否则每次开机都会重复失败
+        if (!r.ok && r.needReboot) {
+            Prefs.setBootEnabled(this, false);
+            log.w("开机自启切换失败，已自动关闭开机自启，避免每次开机重复失败。重启车机即可恢复" + p.vendor.label);
+        }
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }

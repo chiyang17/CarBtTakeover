@@ -455,6 +455,9 @@ public class MainActivity extends Activity implements OpLog.Listener {
                             // 开机自启若开着且目标是原生，重启后会又被切回原生——顺手关掉
                             boolean bootDisabled = disableBootTakeoverIfNeeded();
                             promptRebootAfterRestore(r, bootDisabled);
+                        } else if (r.needReboot) {
+                            // 切换失败已撤销，但没有现场重启厂家服务：必须重启车机才能恢复原车蓝牙
+                            promptRebootAfterRollback(r);
                         } else resultDialog(r);
                     }
                 });
@@ -493,8 +496,12 @@ public class MainActivity extends Activity implements OpLog.Listener {
             msg.append("\n\n已同时关闭「开机自动切换到原生蓝牙」，否则重启后会又被切回原生。")
                .append("以后想恢复自动接管，去设置里重新打开即可。");
         }
-        msg.append("\n\n部分车机切回后，").append(label).append("需要重启车机才能完全恢复（蓝牙芯片重新初始化）。")
-           .append("如果").append(label).append("暂时搜不到/连不上设备，重启一次即可。是否现在重启？");
+        if (r.needReboot) {
+            msg.append("\n\n现在").append(label).append("还没有启动，重启车机后会自动恢复。是否现在重启？");
+        } else {
+            msg.append("\n\n部分车机切回后，").append(label).append("需要重启车机才能完全恢复（蓝牙芯片重新初始化）。")
+               .append("如果").append(label).append("暂时搜不到/连不上设备，重启一次即可。是否现在重启？");
+        }
         new AlertDialog.Builder(this)
                 .setTitle("已切回" + label)
                 .setMessage(msg)
@@ -502,6 +509,21 @@ public class MainActivity extends Activity implements OpLog.Listener {
                     @Override public void onClick(DialogInterface d, int w) { doReboot(); }
                 })
                 .setNegativeButton("稍后手动重启", null)
+                .show();
+    }
+
+    /** 切原生失败、已撤销切换但没现场重启厂家服务（避免车机卡死）：提示重启 */
+    private void promptRebootAfterRollback(ModeController.Result r) {
+        String label = profile != null ? profile.vendor.label : "厂家蓝牙";
+        new AlertDialog.Builder(this)
+                .setTitle("切换失败，需要重启车机")
+                .setMessage(r.message + "\n\n" + label + "要重启车机后才会恢复，在那之前车机蓝牙用不了。"
+                        + "\n\n如果方便，先点主界面的「导出反馈包」发给开发者，再重启。是否现在重启？")
+                .setPositiveButton("立即重启", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { doReboot(); }
+                })
+                .setNegativeButton("稍后（先导出反馈包）", null)
+                .setCancelable(false)
                 .show();
     }
 

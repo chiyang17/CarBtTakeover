@@ -51,6 +51,12 @@ public class VehicleProfile {
         public String process;     // 进程名（ps 检测）
         public String node;        // 厂家设备节点
         public Driver driver = new Driver();
+        /**
+         * 切回 / 回滚时不现场启动厂家服务，只恢复配置并提示重启车机。
+         * MTK 共用芯片的车（GKUI、亿咖通 FE-6 等）原生碰过芯片后，厂家服务热启动不仅恢复不了，
+         * 有的车还会内核崩溃（FE-6 回滚时整机卡死重启）。开机时由系统正常拉起厂家服务。
+         */
+        public boolean restoreNeedsReboot;
     }
 
     /** 厂家蓝牙开关的调用方式 */
@@ -91,6 +97,8 @@ public class VehicleProfile {
         public int scriptTimeoutSec = 60;
         public int nativePollCount = 24;
         public int nativePollMs = 500;
+        /** 厂家接口报告“已关闭”后再等几秒：厂家栈是异步断开已连手机、关闭通话语音通道的，没收尾就停服务会让芯片处于异常状态 */
+        public int vendorOffSettleSec = 0;
     }
 
     /**

@@ -191,16 +191,22 @@ public final class ScriptBuilder {
             for (String pkg : p.vendor.packages) sb.append("pm enable ").append(q(pkg)).append(" >/dev/null 2>&1\n");
         }
 
-        if (p.vendor.service != null) {
-            sb.append("echo STEP=start_vendor_service\n");
-            sb.append("start ").append(q(p.vendor.service)).append('\n');
-            appendWait(sb, "[ \"$(getprop init.svc." + p.vendor.service + ")\" = running ]", wait);
-        }
-        if (p.vendor.node != null) {
-            appendWait(sb, "[ -e " + q(p.vendor.node) + " ]", wait);
-        }
-        if (p.vendor.service != null) {
-            sb.append("if [ \"$(getprop init.svc.").append(p.vendor.service).append(")\" != running ]; then echo VSVC_ERR=not_running; exit 5; fi\n");
+        if (p.vendor.restoreNeedsReboot) {
+            // 不现场启动厂家服务：原生碰过芯片后热启动厂家服务可能让内核崩溃，配置已恢复，重启后系统会正常拉起它
+            sb.append("echo STEP=skip_start_vendor_service\n");
+            sb.append("echo REBOOT_REQUIRED=1\n");
+        } else {
+            if (p.vendor.service != null) {
+                sb.append("echo STEP=start_vendor_service\n");
+                sb.append("start ").append(q(p.vendor.service)).append('\n');
+                appendWait(sb, "[ \"$(getprop init.svc." + p.vendor.service + ")\" = running ]", wait);
+            }
+            if (p.vendor.node != null) {
+                appendWait(sb, "[ -e " + q(p.vendor.node) + " ]", wait);
+            }
+            if (p.vendor.service != null) {
+                sb.append("if [ \"$(getprop init.svc.").append(p.vendor.service).append(")\" != running ]; then echo VSVC_ERR=not_running; exit 5; fi\n");
+            }
         }
 
         appendHook(sb, p.scripts.postRestoreVendor);

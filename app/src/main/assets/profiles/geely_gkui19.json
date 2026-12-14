@@ -5,7 +5,7 @@
   "platform": "MTK + nForeTek / gocsdk",
   "androidVersion": "5.1",
   "verified": true,
-  "notes": "适配值来自“蓝牙管理 v2.0”（com.binyue.btfix）实车使用的参数。切换不是永久的，重启车机后需要重新切换。",
+  "notes": "适配值来自“蓝牙管理 v2.0”（com.binyue.btfix）实车使用的参数。切换不是永久的，重启车机后需要重新切换。切回原车蓝牙需要重启车机（原生用过芯片后厂家服务不能现场重启，亿咖通 FE-6 上热重启会导致整机卡死）。",
 
   "match": [
     { "type": "package", "value": "com.nforetek.bt" },
@@ -19,6 +19,7 @@
     "service": "gocsdk",
     "process": "gocsdk",
     "node": "/dev/goc_stpbt",
+    "restoreNeedsReboot": true,
     "driver": {
       "type": "nforetek_aidl",
       "package": "com.nforetek.bt",
@@ -47,8 +48,9 @@
   "timing": {
     "serviceWaitSec": 10,
     "scriptTimeoutSec": 60,
-    "nativePollCount": 24,
-    "nativePollMs": 500
+    "nativePollCount": 40,
+    "nativePollMs": 500,
+    "vendorOffSettleSec": 6
   },
 
   "scripts": {}

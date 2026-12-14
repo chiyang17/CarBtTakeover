@@ -345,6 +345,8 @@ public final class ProbeAnalyzer {
         if (vendorSvc != null) j.k("service").s(vendorSvc);
         if (vendorProc != null) j.k("process").s(vendorProc);
         if (vendorNode != null) j.k("node").s(vendorNode);
+        // MTK 共用芯片：原生用过芯片后不能现场重启厂家服务（会恢复失败，有的车内核崩溃），切回/回滚改为恢复配置 + 重启
+        j.k("restoreNeedsReboot").b(true);
         j.k("driver").o();
         if (driverPkg != null) {
             j.k("type").s("nforetek_aidl");
@@ -375,6 +377,8 @@ public final class ProbeAnalyzer {
         j.k("timing").o();
         j.k("serviceWaitSec").n(10);
         j.k("scriptTimeoutSec").n(60);
+        j.k("nativePollCount").n(40);
+        j.k("vendorOffSettleSec").n(6);
         j.c();
         j.c();
 

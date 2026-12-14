@@ -18,6 +18,7 @@
     "service": "vendor_bt_service",
     "process": "vendor_bt_service",
     "node": "/dev/vendor_bt_node",
+    "restoreNeedsReboot": false,
     "driver": {
       "type": "none"
     }
@@ -40,7 +41,8 @@
     "serviceWaitSec": 10,
     "scriptTimeoutSec": 60,
     "nativePollCount": 24,
-    "nativePollMs": 500
+    "nativePollMs": 500,
+    "vendorOffSettleSec": 0
   },
 
   "scripts": {}
