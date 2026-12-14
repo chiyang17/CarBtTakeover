@@ -21,7 +21,8 @@ public final class ProbeAnalyzer {
     public enum Kind {
         MTK_SHARED("共用 MTK 蓝牙芯片", "厂家蓝牙和原生蓝牙用的是同一块 MTK 芯片，可以切换（和 GKUI 同类）"),
         UART_MODULE_SOC_FREE("独立蓝牙模块 + SoC 蓝牙可能空闲", "厂家蓝牙走串口独立模块，SoC 自带的 MTK 蓝牙没被占用，可以直接试着打开原生蓝牙（不需要切换），但 SoC 蓝牙可能没接天线"),
-        UART_MODULE("厂家蓝牙走串口", "厂家蓝牙进程占用了串口。可能是独立蓝牙模块（原生蓝牙无法使用，需要 USB 蓝牙），也可能是串口连接的蓝牙芯片（可以切换，但需要人工分析）"),
+        DUAL_RADIO("两套独立蓝牙", "厂家蓝牙用的是串口外挂模块，原生蓝牙有自己独立的芯片，两者不共用硬件。不需要切换，直接打开原生蓝牙即可，厂家蓝牙照常可用"),
+        UART_MODULE("厂家蓝牙走串口","厂家蓝牙进程占用了串口。可能是独立蓝牙模块（原生蓝牙无法使用，需要 USB 蓝牙），也可能是串口连接的蓝牙芯片（可以切换，但需要人工分析）"),
         NO_NATIVE("没有原生蓝牙栈", "系统里没有 Android 原生蓝牙的 HAL 和适配器，软件无法接管"),
         NATIVE_FREE("原生蓝牙未被占用", "没有发现厂家蓝牙占用硬件，可以直接用“原生蓝牙 开”试试"),
         UNKNOWN("无法判断", "特征不明显，请导出诊断包人工分析");
@@ -67,6 +68,10 @@ public final class ProbeAnalyzer {
     static final Set<String> NATIVE_SERVICES = new HashSet<>(Arrays.asList("mtkbt", "bluetoothd", "hciattach"));
     static final Set<String> NATIVE_PROCS = new HashSet<>(Arrays.asList(
             "mtkbt", "bluetoothd", "hciattach", "com.android.bluetooth", "com.mediatek.bluetooth"));
+    /** 原生蓝牙 HAL 的 init 服务，如 vendor.bluetooth-1-0、vendor.bluetooth.audio-2-0。不是厂家服务 */
+    static final Pattern NATIVE_HAL_SVC = Pattern.compile("(?i).*bluetooth.*\\d+[-_.]\\d+.*");
+    /** 原生蓝牙芯片专用的设备节点（非 MTK）：展锐 ttyBT0、btif、hci0、Realtek rtkbt_dev 等 */
+    static final Pattern NATIVE_RADIO_NODE = Pattern.compile("(?i)/dev/(ttybt\\d*|sprd_?bt\\w*|btif|hci\\d+|rtkbt_dev|ttyhci\\w*)");
 
     private ProbeAnalyzer() {}
 
@@ -92,7 +97,8 @@ public final class ProbeAnalyzer {
         Set<String> heldStpNodes = new LinkedHashSet<>();
         for (ProbeResult.BtProc p : r.btProcs) {
             String base = basename(p.cmd);
-            if (NATIVE_PROCS.contains(base) || base.equals(app.selfPackage) || base.startsWith(app.selfPackage + ":")) continue;
+            if (NATIVE_PROCS.contains(base) || isNativeHalProc(base)
+                    || base.equals(app.selfPackage) || base.startsWith(app.selfPackage + ":")) continue;
             boolean any = false;
             for (String dev : p.devs) {
                 if (isStpNode(dev, stpMajor, r)) { holdsStp = true; any = true; heldStpNodes.add(dev); }
@@ -105,10 +111,12 @@ public final class ProbeAnalyzer {
             }
         }
 
-        // 厂家服务候选
+        // 厂家服务候选（原生 HAL 服务单独记）
         List<String> vendorSvcs = new ArrayList<>();
+        List<String> halSvcs = new ArrayList<>();
         for (Map.Entry<String, String> e : r.services.entrySet()) {
             String n = e.getKey();
+            if (NATIVE_HAL_SVC.matcher(n).matches()) { halSvcs.add(n); continue; }
             if (NATIVE_SERVICES.contains(n) || !BT_KW.matcher(n).matches() || !SAFE_NAME.matcher(n).matches()) continue;
             if ("running".equals(e.getValue())) vendorSvcs.add(0, n); else vendorSvcs.add(n);
         }
@@ -134,6 +142,23 @@ public final class ProbeAnalyzer {
         boolean vendorPkgDisabled = false;
         for (String p : strongPkgs) if (r.disabledPackages.contains(p)) vendorPkgDisabled = true;
 
+        // 原生蓝牙有没有自己的硬件：专用节点存在且没被厂家进程占用，或 HAL 在跑且 SoC 集成了无线芯片
+        Set<String> heldByVendor = new HashSet<>();
+        for (ProbeResult.BtProc p : holders) heldByVendor.addAll(p.devs);
+        List<String> nativeNodes = new ArrayList<>();
+        for (ProbeResult.DevNode d : r.devs.values()) {
+            if (d.type == 'c' && NATIVE_RADIO_NODE.matcher(d.name).matches() && !heldByVendor.contains(d.name)) {
+                nativeNodes.add(d.name);
+            }
+        }
+        boolean halRunning = false;
+        for (String s : halSvcs) {
+            if ("running".equals(r.services.get(s)) && !s.toLowerCase().contains("audio")) halRunning = true;
+        }
+        String wcn = r.prop("ro.vendor.wcn.hardware.product");
+        boolean nativeIndependent = (app.adapterPresent || nativeHal)
+                && (!nativeNodes.isEmpty() || (halRunning && !wcn.isEmpty()));
+
         a.findings.add("Android " + r.prop("ro.build.version.release") + "，型号 " + r.prop("ro.product.model")
                 + "，平台 " + r.prop("ro.board.platform") + r.prop("ro.hardware").replaceAll("^(.+)$", " / $1"));
         a.findings.add("原生蓝牙适配器：" + (app.adapterPresent ? "存在" : "不存在") + "；蓝牙 HAL：" + (nativeHal ? r.hal.size() + " 个" : "未找到"));
@@ -144,6 +169,13 @@ public final class ProbeAnalyzer {
             for (String s : vendorSvcs) sb.append(s).append('(').append(r.services.get(s)).append(") ");
             a.findings.add(sb.toString().trim());
         }
+        if (!halSvcs.isEmpty()) {
+            StringBuilder sb = new StringBuilder("原生蓝牙 HAL 服务：");
+            for (String s : halSvcs) sb.append(s).append('(').append(r.services.get(s)).append(") ");
+            a.findings.add(sb.toString().trim());
+        }
+        if (!nativeNodes.isEmpty()) a.findings.add("原生蓝牙专用节点（没被厂家占用）：" + nativeNodes);
+        if (!wcn.isEmpty()) a.findings.add("SoC 集成的无线芯片：" + wcn);
         if (!strongPkgs.isEmpty()) a.findings.add("厂家蓝牙应用：" + strongPkgs);
         if (!weakPkgs.isEmpty()) a.findings.add("其他可能相关的应用（未自动使用）：" + weakPkgs);
         if (holders.isEmpty()) a.findings.add("没有发现非原生进程占用蓝牙硬件节点");
@@ -166,6 +198,8 @@ public final class ProbeAnalyzer {
             }
         } else if (!app.adapterPresent && !nativeHal && r.libbt.isEmpty()) {
             a.kind = Kind.NO_NATIVE;
+        } else if (holdsTty && nativeIndependent) {
+            a.kind = Kind.DUAL_RADIO;
         } else if (holdsTty) {
             a.kind = Kind.UART_MODULE;
         } else if (holders.isEmpty() && (vendorSvc == null || !"running".equals(r.services.get(vendorSvc)))) {
@@ -186,6 +220,13 @@ public final class ProbeAnalyzer {
                 a.advice.add("如果原生蓝牙能打开但搜不到设备，说明 SoC 蓝牙没接天线，只能用 USB 蓝牙");
                 a.advice.add("导出诊断包发给开发者确认");
                 a.draftJson = buildNativeOnlyDraft(r, app, a, "厂家蓝牙走独立串口模块，SoC 蓝牙可能空闲。只建议使用原生蓝牙开关，不要切换。");
+                break;
+            case DUAL_RADIO:
+                a.advice.add("点“直接打开原生蓝牙”试一下，不会停厂家蓝牙，也不改任何系统文件");
+                a.advice.add("打开后手机会搜到两个蓝牙：一个是厂家模块，一个是原生蓝牙（名字见 dumpsys 里的 name）");
+                a.advice.add("如果能打开但搜不到设备，可能原生芯片的蓝牙没接天线，导出诊断包发给开发者");
+                a.advice.add("能用的话点“导入草稿”，以后在主界面用原生蓝牙开关");
+                a.draftJson = buildNativeOnlyDraft(r, app, a, "厂家蓝牙走串口外挂模块，原生蓝牙有独立芯片。不需要切换，只用原生蓝牙开关。");
                 break;
             case UART_MODULE:
                 a.advice.add("导出诊断包，看占用的串口和 init.rc 里的服务定义来判断是独立模块还是蓝牙芯片");
@@ -321,7 +362,11 @@ public final class ProbeAnalyzer {
         j.k("match").a().ca();
         j.k("vendor").o().k("label").s("原车蓝牙").k("packages").a().ca().k("driver").o().k("type").s("none").c().c();
         // nativeOnly：界面禁用切换，只用原生开关；检测直接报告原生
-        j.k("native").o().c();
+        // 系统接口 enable() 被厂家固件拦住时，用 root 命令兜底（svc 适用于 Android 6+，cmd 适用于较新系统）
+        j.k("native").o()
+                .k("enableFallbackCmd").s("svc bluetooth enable 2>/dev/null || cmd bluetooth_manager enable")
+                .k("disableFallbackCmd").s("svc bluetooth disable 2>/dev/null || cmd bluetooth_manager disable")
+                .c();
         j.k("scripts").o();
         j.k("detect").s("echo MODE=native");
         j.c();
@@ -345,6 +390,11 @@ public final class ProbeAnalyzer {
         if (sp > 0) c = c.substring(0, sp);
         int sl = c.lastIndexOf('/');
         return sl >= 0 ? c.substring(sl + 1) : c;
+    }
+
+    /** 原生蓝牙 HAL 进程，如 android.hardware.bluetooth@1.0-service.unisoc */
+    static boolean isNativeHalProc(String base) {
+        return base.startsWith("android.hardware.bluetooth") || base.contains("bluetooth@");
     }
 
     static boolean isStpNode(String dev, Integer stpMajor, ProbeResult r) {

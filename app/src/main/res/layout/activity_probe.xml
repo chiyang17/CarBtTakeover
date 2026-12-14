@@ -27,6 +27,20 @@
             <Space android:layout_width="8dp" android:layout_height="1dp" />
             <Button android:id="@+id/btnDraft" style="@style/BtnToggle" android:background="@drawable/btn_surf" android:textColor="@color/text" android:text="导入草稿" />
         </LinearLayout>
+
+        <!-- 探测结论为“可以直接开原生蓝牙”时才显示 -->
+        <Button
+            android:id="@+id/btnNativeOn"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/btn_green"
+            android:stateListAnimator="@null"
+            android:text="直接打开原生蓝牙"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 
     <LinearLayout

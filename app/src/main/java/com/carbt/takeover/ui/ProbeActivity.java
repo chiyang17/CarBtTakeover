@@ -17,9 +17,12 @@ import android.widget.Toast;
 
 import com.carbt.takeover.R;
 import com.carbt.takeover.core.ModeController;
+import com.carbt.takeover.core.NativeBt;
+import com.carbt.takeover.core.OpLog;
 import com.carbt.takeover.core.Prefs;
 import com.carbt.takeover.probe.ProbeAnalyzer;
 import com.carbt.takeover.probe.Prober;
+import com.carbt.takeover.profile.ProfileJson;
 import com.carbt.takeover.profile.ProfileRepository;
 import com.carbt.takeover.profile.VehicleProfile;
 
@@ -33,7 +36,7 @@ public class ProbeActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private View cardKind;
     private TextView tvKind, tvResult;
-    private Button btnProbe, btnDiag, btnDraft;
+    private Button btnProbe, btnDiag, btnDraft, btnNativeOn;
     private volatile Prober.Outcome outcome;
 
     @Override
@@ -47,6 +50,10 @@ public class ProbeActivity extends Activity {
         btnProbe = (Button) findViewById(R.id.btnProbe);
         btnDiag = (Button) findViewById(R.id.btnDiag);
         btnDraft = (Button) findViewById(R.id.btnDraft);
+        btnNativeOn = (Button) findViewById(R.id.btnNativeOn);
+        btnNativeOn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openNative(); }
+        });
         btnDiag.setEnabled(false);
         btnDraft.setEnabled(false);
 
@@ -82,6 +89,7 @@ public class ProbeActivity extends Activity {
     private void show(Prober.Outcome o) {
         btnProbe.setEnabled(true);
         btnDiag.setEnabled(true);
+        btnNativeOn.setVisibility(canOpenNativeDirectly(o) ? View.VISIBLE : View.GONE);
         if (o.error != null) {
             tvKind.setText("探测失败");
             badge(0xFF7A2323);
@@ -93,13 +101,75 @@ public class ProbeActivity extends Activity {
         tvKind.setText(a.kind.title);
         int color;
         switch (a.kind) {
-            case MTK_SHARED: case NATIVE_FREE: color = 0xFF1E7D4F; break;
+            case MTK_SHARED: case NATIVE_FREE: case DUAL_RADIO: color = 0xFF1E7D4F; break;
             case UART_MODULE_SOC_FREE: case UART_MODULE: case UNKNOWN: color = 0xFF8A5A12; break;
             default: color = 0xFF7A2323;
         }
         badge(color);
         tvResult.setText(a.text() + (a.draftJson != null ? "\n可点“导入草稿配置”查看并导入。" : "\n这种情况不生成草稿，建议导出诊断包。"));
         btnDraft.setEnabled(a.draftJson != null);
+    }
+
+    /** 这几种结论生成的都是“仅原生开关”草稿：不碰厂家蓝牙，直接开原生是安全的 */
+    private static boolean canOpenNativeDirectly(Prober.Outcome o) {
+        if (o == null || o.error != null || o.analysis == null || o.analysis.draftJson == null) return false;
+        switch (o.analysis.kind) {
+            case DUAL_RADIO: case NATIVE_FREE: case UART_MODULE_SOC_FREE: return true;
+            default: return false;
+        }
+    }
+
+    /** 用草稿配置打开原生蓝牙：先走系统接口，被拦住再用 root 命令（svc bluetooth enable） */
+    private void openNative() {
+        final Prober.Outcome o = outcome;
+        if (!canOpenNativeDirectly(o)) return;
+        if (ModeController.isBusy()) {
+            toast("有切换操作正在进行，请稍后再试");
+            return;
+        }
+        btnNativeOn.setEnabled(false);
+        btnNativeOn.setText("正在打开原生蓝牙…（最多约 45 秒）");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                OpLog log = OpLog.get(ProbeActivity.this);
+                log.i("==== 探测页：直接打开原生蓝牙");
+                boolean ok;
+                String err = null;
+                try {
+                    VehicleProfile p = ProfileJson.parse(o.analysis.draftJson);
+                    ok = NativeBt.setEnabledAndWait(true, p, log);
+                } catch (Exception e) {
+                    ok = false;
+                    err = e.getMessage();
+                    log.e("打开原生蓝牙出错：" + e);
+                }
+                String name = null;
+                try { if (ok && NativeBt.adapter() != null) name = NativeBt.adapter().getName(); } catch (Throwable ignore) {}
+                final boolean success = ok;
+                final String btName = name, error = err;
+                ui.post(new Runnable() { @Override public void run() {
+                    btnNativeOn.setEnabled(true);
+                    btnNativeOn.setText("直接打开原生蓝牙");
+                    if (success) {
+                        new AlertDialog.Builder(ProbeActivity.this)
+                                .setTitle("原生蓝牙已打开")
+                                .setMessage((btName != null ? "蓝牙名称：" + btName + "\n\n" : "")
+                                        + "现在用手机搜索蓝牙，看能不能搜到这个名字并连上。\n\n"
+                                        + "能用的话，点“导入草稿”，以后就能在主界面开关原生蓝牙。\n"
+                                        + "能打开但手机搜不到，可能是原生芯片的蓝牙没接天线，请导出诊断包发给开发者。")
+                                .setPositiveButton("好", null)
+                                .show();
+                    } else {
+                        new AlertDialog.Builder(ProbeActivity.this)
+                                .setTitle("没能打开原生蓝牙")
+                                .setMessage((error != null ? "错误：" + error + "\n\n" : "")
+                                        + "系统接口和 root 命令都试过了。请回主界面点“导出反馈包”，发给开发者。")
+                                .setPositiveButton("好", null)
+                                .show();
+                    }
+                }});
+            }
+        }, "open-native").start();
     }
 
     private void exportDiag() {
