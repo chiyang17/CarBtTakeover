@@ -169,11 +169,10 @@ public class ModeController {
                         return fail("vendor_off", p.vendor.label + "关闭未确认，已中止（避免直接停服务导致硬件状态异常）");
                     }
                 } catch (VendorBtDriver.DriverException e) {
-                    if (mode == Mode.VENDOR) {
-                        return fail("vendor_api", "厂家接口不可用：" + e.getMessage());
-                    }
-                    // 混合状态下厂家服务可能已停，继续用脚本修复
-                    log.w("厂家接口不可用（当前为混合状态，继续）：" + e.getMessage());
+                    // 厂家接口不可用（例如厂家蓝牙组件已损坏、绑定就崩溃）时，没法先“正常关闭”厂家蓝牙。
+                    // 不再中止：直接做服务级切换。切换脚本会先确认厂家进程全部退出、芯片节点无人占用才启动原生，
+                    // 不满足就中止并回滚，不会出现两边同时驱动芯片。
+                    log.w("厂家接口不可用，跳过“接口关闭”，直接做服务级切换（" + mode.label + "）：" + e.getMessage());
                 }
             } else {
                 log.w("该车型未配置厂家开关，直接进行服务级切换");
@@ -259,6 +258,8 @@ public class ModeController {
         stage("执行恢复脚本");
         RootShell.Result r = RootShell.runScript(ScriptBuilder.restoreVendor(p), p.timing.scriptTimeoutSec);
         log.i("恢复脚本输出：\n" + r.describe());
+        // 恢复脚本刚 pm enable 了厂家包，允许厂家接口重新尝试绑定
+        com.carbt.takeover.vendor.NforetekAidlDriver.resetBreaker();
         if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
             return fail("script", "恢复脚本未完成：" + firstError(r));
         }
