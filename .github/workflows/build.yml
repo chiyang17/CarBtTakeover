@@ -1,0 +1,54 @@
+name: Build APK
+
+# push 到 main 自动编译；打 v 开头的 tag 还会自动发 Release；也可在 Actions 页手动运行
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # 打 tag 发 Release 需要写权限
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: 赋予 gradlew 执行权限
+        run: chmod +x ./gradlew
+
+      - name: 编译 Debug APK
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
+
+      - name: 重命名 APK（带版本号 / tag）
+        run: |
+          mkdir -p out
+          VER=$(grep -m1 "versionName" app/build.gradle | sed -E "s/.*'([^']+)'.*/\1/")
+          NAME="CarBtTakeover-v${VER}"
+          if echo "${GITHUB_REF_NAME}" | grep -q '^v'; then NAME="CarBtTakeover-${GITHUB_REF_NAME}"; fi
+          cp app/build/outputs/apk/debug/app-debug.apk "out/${NAME}.apk"
+          echo "编译产物：${NAME}.apk"
+
+      - name: 上传 APK 产物（在本次运行页面下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarBtTakeover-debug-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: 打 tag 时自动发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk
+          generate_release_notes: true
