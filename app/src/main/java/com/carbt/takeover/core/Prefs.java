@@ -14,8 +14,14 @@ public final class Prefs {
     public static final String BOOT_DELAY = "boot_delay";          // 秒
     public static final String BOOT_ENABLE_BT = "boot_enable_bt";
     public static final String ROOT_METHOD = "root_method";   // su | mtksu
+    public static final String GUIDE_SHOWN = "guide_shown_v1"; // 首次引导是否已显示
 
     private Prefs() {}
+
+    /** 首次引导是否已经展示过 */
+    public static boolean guideShown(Context c) { return sp(c).getBoolean(GUIDE_SHOWN, false); }
+
+    public static void setGuideShown(Context c) { sp(c).edit().putBoolean(GUIDE_SHOWN, true).apply(); }
 
     /** root 执行方式：su（默认）或 mtksu（临时 root，二进制由用户上传） */
     public static String rootMethod(Context c) {

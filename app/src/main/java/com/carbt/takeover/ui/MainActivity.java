@@ -70,6 +70,9 @@ public class MainActivity extends Activity implements OpLog.Listener {
         findViewById(R.id.btnBt).setOnClickListener(open(BluetoothActivity.class));
         findViewById(R.id.btnProbe).setOnClickListener(open(ProbeActivity.class));
         findViewById(R.id.btnSettings).setOnClickListener(open(SettingsActivity.class));
+        findViewById(R.id.btnHelp).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showHelp(); }
+        });
 
         Button toNative = (Button) findViewById(R.id.btnToNative);
         Button toVendor = (Button) findViewById(R.id.btnToVendor);
@@ -132,6 +135,59 @@ public class MainActivity extends Activity implements OpLog.Listener {
         findViewById(R.id.btnCapture).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleCapture(); }
         });
+
+        maybeShowFirstRunGuide();
+    }
+
+    // ------------------------------------------------------------------ 帮助 / 首次引导
+
+    /** 首次打开弹一次简短引导；之后只能从「帮助」进入 */
+    private void maybeShowFirstRunGuide() {
+        if (Prefs.guideShown(this)) return;
+        Prefs.setGuideShown(this);
+        new AlertDialog.Builder(this)
+                .setTitle("欢迎使用车机蓝牙接管")
+                .setMessage(
+                        "简单说：它把车机蓝牙换成安卓原生蓝牙，让蓝牙能像手机一样正常配对、连接、放歌、打电话。需要 root。\n\n"
+                        + "最常用就两个按钮：\n"
+                        + "·「切到原生蓝牙」— 让蓝牙能正常用\n"
+                        + "·「切回厂家蓝牙」— 还原车机出厂的样子\n\n"
+                        + "第一次用：先点上方「车型」选你的车；列表里没有就点「通用探测」。\n\n"
+                        + "不懂的按钮，随时点右上角「帮助 ?」。")
+                .setPositiveButton("开始使用", null)
+                .setNegativeButton("查看帮助", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { showHelp(); }
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    /** 帮助：场景 + 每个按钮做什么 + 出问题怎么办 */
+    private void showHelp() {
+        String vendor = profile != null ? profile.vendor.label : "厂家蓝牙";
+        String msg =
+                "【这个 App 做什么】\n"
+                + "车机蓝牙本来由" + vendor + "程序管着，功能常被阉割。本工具把同一块蓝牙硬件交给安卓原生蓝牙，"
+                + "这样就能正常配对、连接、放歌、打电话。需要 root。\n\n"
+                + "【我该点哪个？】\n"
+                + "· 想让蓝牙能正常连手机 → 点「切到原生蓝牙」\n"
+                + "· 想还原成车机出厂样子 → 点「切回" + vendor + "」（部分车机要重启）\n"
+                + "· 第一次用 → 先点上方「车型」选车；没有你的车就点「通用探测」\n\n"
+                + "【按钮说明】\n"
+                + "· 切到原生蓝牙：停掉" + vendor + "，换成安卓原生蓝牙（最常用）\n"
+                + "· 切回" + vendor + "：恢复车机原来的蓝牙\n"
+                + "· 原生 / 厂家 的「开·关」：只是开关当前这套蓝牙，不做切换。平时不用管，调试才用\n"
+                + "· 刷新 / 点状态卡片：重新读当前是哪套蓝牙在用\n\n"
+                + "【连不上或切换失败怎么办】\n"
+                + "1. 点下方「开始抓日志」\n"
+                + "2. 再去做切换 / 开蓝牙的操作\n"
+                + "3. 点「结束并保存」，把日志发给开发者\n"
+                + "实在不行，重启车机一般能恢复到切换前。";
+        new AlertDialog.Builder(this)
+                .setTitle("使用帮助")
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private void toggleCapture() {

@@ -81,6 +81,15 @@
                     android:layout_width="0dp"
                     android:layout_weight="1"
                     android:text="设置" />
+
+                <Space android:layout_width="8dp" android:layout_height="1dp" />
+
+                <Button
+                    android:id="@+id/btnHelp"
+                    style="@style/BtnGhost"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="帮助 ?" />
             </LinearLayout>
         </LinearLayout>
 
