@@ -35,6 +35,8 @@ public final class Prefs {
 
     public static boolean bootEnabled(Context c) { return sp(c).getBoolean(BOOT_ENABLED, false); }
 
+    public static void setBootEnabled(Context c, boolean on) { sp(c).edit().putBoolean(BOOT_ENABLED, on).apply(); }
+
     public static String bootTarget(Context c) { return sp(c).getString(BOOT_TARGET, "native"); }
 
     public static boolean bootEnableBt(Context c) { return sp(c).getBoolean(BOOT_ENABLE_BT, true); }

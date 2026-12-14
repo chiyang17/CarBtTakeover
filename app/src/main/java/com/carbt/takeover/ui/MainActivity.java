@@ -21,6 +21,7 @@ import com.carbt.takeover.core.LogcatCapture;
 import com.carbt.takeover.core.ModeController;
 import com.carbt.takeover.core.NativeBt;
 import com.carbt.takeover.core.OpLog;
+import com.carbt.takeover.core.Prefs;
 import com.carbt.takeover.core.RootShell;
 import com.carbt.takeover.profile.ProfileRepository;
 import com.carbt.takeover.profile.VehicleProfile;
@@ -309,8 +310,11 @@ public class MainActivity extends Activity implements OpLog.Listener {
                         showStatus(s);
                         bindProfile();
                         // 切回厂家蓝牙成功后，提示可选重启（部分车机切回后需重启才能完全恢复）
-                        if (op == Op.TO_VENDOR && r.ok) promptRebootAfterRestore(r);
-                        else resultDialog(r);
+                        if (op == Op.TO_VENDOR && r.ok) {
+                            // 开机自启若开着且目标是原生，重启后会又被切回原生——顺手关掉
+                            boolean bootDisabled = disableBootTakeoverIfNeeded();
+                            promptRebootAfterRestore(r, bootDisabled);
+                        } else resultDialog(r);
                     }
                 });
             }
@@ -329,15 +333,30 @@ public class MainActivity extends Activity implements OpLog.Listener {
         }
     }
 
+    /** 若开机自启开着且目标是原生蓝牙，切回厂家后重启会又被切回原生——关掉它。
+     *  返回是否执行了关闭（用于提示用户）。 */
+    private boolean disableBootTakeoverIfNeeded() {
+        if (Prefs.bootEnabled(this) && "native".equals(Prefs.bootTarget(this))) {
+            Prefs.setBootEnabled(this, false);
+            return true;
+        }
+        return false;
+    }
+
     /** 切回厂家蓝牙成功后调用：提示可选重启。部分车机（如 GKUI）切回后，
      *  厂家蓝牙需要重启车机重新初始化芯片才能完全恢复，故给出建议但不强制。 */
-    private void promptRebootAfterRestore(ModeController.Result r) {
+    private void promptRebootAfterRestore(ModeController.Result r, boolean bootDisabled) {
         String label = profile != null ? profile.vendor.label : "厂家蓝牙";
+        StringBuilder msg = new StringBuilder(r.message);
+        if (bootDisabled) {
+            msg.append("\n\n已同时关闭「开机自动切换到原生蓝牙」，否则重启后会又被切回原生。")
+               .append("以后想恢复自动接管，去设置里重新打开即可。");
+        }
+        msg.append("\n\n部分车机切回后，").append(label).append("需要重启车机才能完全恢复（蓝牙芯片重新初始化）。")
+           .append("如果").append(label).append("暂时搜不到/连不上设备，重启一次即可。是否现在重启？");
         new AlertDialog.Builder(this)
                 .setTitle("已切回" + label)
-                .setMessage(r.message
-                        + "\n\n部分车机切回后，" + label + "需要重启车机才能完全恢复（蓝牙芯片重新初始化）。"
-                        + "如果" + label + "暂时搜不到/连不上设备，重启一次即可。是否现在重启？")
+                .setMessage(msg)
                 .setPositiveButton("立即重启", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { doReboot(); }
                 })
