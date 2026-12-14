@@ -6,3 +6,8 @@ local.properties
 *.iml
 captures/
 .DS_Store
+
+# 签名密钥绝不入库（通过 GitHub Secret 注入）
+*.keystore
+*.jks
+keystore.properties

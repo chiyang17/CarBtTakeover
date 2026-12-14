@@ -16,10 +16,25 @@ android {
         versionName '0.4.4'
     }
 
+    signingConfigs {
+        release {
+            // 从环境变量读取（CI 用 GitHub Secret 注入）。本地没配时下方自动回退到 debug 签名。
+            def ksPath = System.getenv('KEYSTORE_FILE')
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            // 没有配置签名时，release 包无法安装；自用请直接 assembleDebug
+            // 配了正式签名（环境变量 KEYSTORE_FILE 存在）就用正式签名；
+            // 否则回退到 debug 签名，保证本地/未配 Secret 的 CI 也能产出可安装的包。
+            signingConfig System.getenv('KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
         }
     }
 
