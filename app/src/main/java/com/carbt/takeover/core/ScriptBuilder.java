@@ -98,6 +98,11 @@ public final class ScriptBuilder {
             sb.append("if [ \"$(getprop init.svc.").append(p.vendor.service).append(")\" = running ]; then echo VSVC_ERR=not_stopped; exit 2; fi\n");
         }
 
+        // 原生接手前的安全闸：厂家进程必须全部退出、厂家节点不能有任何进程占着。
+        // init 的 stop 只保证服务主进程退出，gocsdk 之类会 fork 子进程（缤越上是 3 个），
+        // 残留的子进程仍握着芯片节点时再启动原生，两套程序同时驱动同一块 MTK 芯片会让内核驱动卡死（整机卡死）。
+        appendVendorExitGuard(sb, p, wait);
+
         if (n.node != null) {
             String node = q(n.node);
             sb.append("echo STEP=prepare_node\n");
@@ -132,6 +137,16 @@ public final class ScriptBuilder {
             sb.append("start ").append(s).append('\n');
             appendWait(sb, "[ \"$(getprop init.svc." + n.service + ")\" = running ]", wait);
             sb.append("if [ \"$(getprop init.svc.").append(n.service).append(")\" != running ]; then echo NSVC_WARN=not_running; fi\n");
+
+            // 原生起来后盯几秒：厂家进程被别的程序重新拉起来，就立刻停掉原生、交给回滚，不让两边抢芯片
+            String comm = commName(p.vendor.process);
+            if (comm != null) {
+                sb.append("echo STEP=watch_vendor\n");
+                sb.append("i=0; while [ $i -lt 3 ]; do ");
+                appendCommCount(sb, "VC", comm);
+                sb.append("if [ \"$VC\" != 0 ]; then echo VPROC_ERR=vendor_came_back; stop ").append(s)
+                        .append("; exit 7; fi; sleep 1; i=$((i+1)); done\n");
+            }
         }
 
         appendHook(sb, p.scripts.postSwitchNative);
@@ -204,6 +219,53 @@ public final class ScriptBuilder {
         if (proc == null) return "0";
         String pat = "[" + proc.charAt(0) + "]" + proc.substring(1);
         return "$(ps 2>/dev/null | grep -c " + q(pat) + ")";
+    }
+
+    /**
+     * 厂家进程全部退出 + 厂家节点无人占用，才允许原生接手。
+     * 按 /proc/PID/comm 精确匹配进程名（不用 ps|grep，避免误伤名字相近的进程）；
+     * 等待后仍有残留则 kill -9，再不行就中止（exit 5 / 6，由上层回滚）。
+     */
+    private static void appendVendorExitGuard(StringBuilder sb, VehicleProfile p, int wait) {
+        String comm = commName(p.vendor.process);
+        if (comm != null) {
+            sb.append("echo STEP=wait_vendor_exit\n");
+            sb.append("i=0; while :; do ");
+            appendCommCount(sb, "VC", comm);
+            sb.append("[ \"$VC\" = 0 ] && break; i=$((i+1)); [ $i -ge ").append(wait).append(" ] && break; sleep 1; done\n");
+            sb.append("if [ \"$VC\" != 0 ]; then\n");
+            sb.append("  echo \"VPROC_LEFT=$VC\"\n");
+            sb.append("  for d in /proc/[0-9]*; do [ \"$(cat $d/comm 2>/dev/null)\" = ").append(q(comm))
+                    .append(" ] && kill -9 ${d#/proc/} 2>/dev/null; done\n");
+            sb.append("  sleep 1\n  ");
+            appendCommCount(sb, "VC", comm);
+            sb.append("\n");
+            sb.append("  if [ \"$VC\" != 0 ]; then echo VPROC_ERR=still_running; exit 5; fi\n");
+            sb.append("  echo VPROC_KILLED=1\n");
+            sb.append("fi\n");
+        }
+        if (p.vendor.node != null) {
+            sb.append("echo STEP=check_vendor_node_free\n");
+            sb.append("H=''; for d in /proc/[0-9]*; do case \"$(ls -l $d/fd 2>/dev/null)\" in *").append(q(p.vendor.node))
+                    .append("*) H=\"$H ${d#/proc/}\";; esac; done\n");
+            sb.append("if [ -n \"$H\" ]; then for x in $H; do echo \"VNODE_HOLDER=$x $(cat /proc/$x/comm 2>/dev/null)\"; done; ")
+                    .append("echo VNODE_ERR=busy; exit 6; fi\n");
+        }
+    }
+
+    /** 统计 comm 恰好等于 name 的进程数，结果放到变量 var */
+    private static void appendCommCount(StringBuilder sb, String var, String comm) {
+        sb.append(var).append("=0; for d in /proc/[0-9]*; do [ \"$(cat $d/comm 2>/dev/null)\" = ").append(q(comm))
+                .append(" ] && ").append(var).append("=$((").append(var).append("+1)); done; ");
+    }
+
+    /** 进程名 → /proc/PID/comm 的值：取路径最后一段，内核只保留前 15 个字符 */
+    static String commName(String process) {
+        if (process == null || process.trim().isEmpty()) return null;
+        String b = process.trim();
+        int slash = b.lastIndexOf('/');
+        if (slash >= 0) b = b.substring(slash + 1);
+        return b.length() > 15 ? b.substring(0, 15) : b;
     }
 
     private static String lsNode(String node) {
