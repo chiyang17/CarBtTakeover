@@ -29,6 +29,24 @@ public final class NativeBt {
         }
     }
 
+    /**
+     * 是否已经彻底关闭（STATE_OFF）。不能用 !isEnabled() 代替：isEnabled() 只在 STATE_ON 时为 true，
+     * “正在关闭 / 正在打开”时也返回 false，这时芯片还在上下电，强杀 mtkbt 可能让内核驱动崩溃、车机重启。
+     */
+    public static boolean isFullyOff() {
+        BluetoothAdapter a = adapter();
+        if (a == null) return true;
+        try {
+            return a.getState() == BluetoothAdapter.STATE_OFF;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean reached(boolean on) {
+        return on ? Boolean.TRUE.equals(isEnabled()) : isFullyOff();
+    }
+
     /** 是否有设备通过 A2DP / 免提连接中 */
     public static boolean hasConnectedDevice() {
         BluetoothAdapter a = adapter();
@@ -49,7 +67,7 @@ public final class NativeBt {
             log.e("原生蓝牙：BluetoothAdapter 为空，原生栈不可用");
             return false;
         }
-        if (Boolean.valueOf(on).equals(isEnabled())) {
+        if (reached(on)) {
             log.i("原生蓝牙已经是" + (on ? "开启" : "关闭") + "状态");
             return true;
         }
@@ -70,16 +88,31 @@ public final class NativeBt {
             log.i("fallback 结果：" + r.describe());
             if (poll(on, p)) return true;
         }
-        log.e("原生蓝牙" + (on ? "开启" : "关闭") + "超时，当前 isEnabled=" + isEnabled());
+        log.e("原生蓝牙" + (on ? "开启" : "关闭") + "超时，当前 state=" + stateText(a));
         return false;
     }
 
     private static boolean poll(boolean on, VehicleProfile p) {
         int count = Math.max(1, p.timing.nativePollCount);
         for (int i = 0; i < count; i++) {
-            if (Boolean.valueOf(on).equals(isEnabled())) return true;
+            if (reached(on)) return true;
             try { Thread.sleep(p.timing.nativePollMs); } catch (InterruptedException e) { return false; }
         }
-        return Boolean.valueOf(on).equals(isEnabled());
+        return reached(on);
+    }
+
+    private static String stateText(BluetoothAdapter a) {
+        try {
+            int s = a.getState();
+            switch (s) {
+                case BluetoothAdapter.STATE_OFF: return "已关闭";
+                case BluetoothAdapter.STATE_TURNING_ON: return "正在打开";
+                case BluetoothAdapter.STATE_ON: return "已开启";
+                case BluetoothAdapter.STATE_TURNING_OFF: return "正在关闭";
+                default: return String.valueOf(s);
+            }
+        } catch (Throwable t) {
+            return "未知";
+        }
     }
 }

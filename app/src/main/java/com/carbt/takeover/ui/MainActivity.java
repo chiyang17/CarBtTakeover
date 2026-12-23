@@ -406,7 +406,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
         msg.append(toNative
                 ? "将停用" + profile.vendor.label + "，由 Android 原生蓝牙接管同一块蓝牙硬件。"
                 : "将关闭原生蓝牙并恢复" + profile.vendor.label + "。");
-        msg.append("\n\n过程需要 root，约 10–30 秒，期间请勿操作蓝牙。");
+        if (toNative) msg.append("\n\n开始前请先关掉手机蓝牙，等车机显示已断开：手机连着时切换，更容易让车机卡死重启。");
+        msg.append("\n\n过程需要 root，约 10–60 秒，期间请勿操作蓝牙。");
         if (toNative && profile.rollbackOnFail) msg.append("\n切换失败会自动撤销切换；部分车机撤销后要重启车机，原车蓝牙才能恢复。");
         if (!profile.verified) msg.append("\n\n⚠ 该车型配置未验证，参数可能不对。出问题时重启车机即可恢复。");
         new AlertDialog.Builder(this)
@@ -577,6 +578,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private void refreshStatus() {
         if (profile == null) return;
+        // 开机自启正在后台切换时，读状态会绑定厂家服务、把刚关掉的厂家蓝牙又拉起来
+        if (ModeController.isBusy()) { tvModeHint.setText("正在切换中，完成后轻触刷新"); return; }
         final VehicleProfile p = profile;
         tvModeHint.setText("读取中…");
         WORKER.execute(new Runnable() {

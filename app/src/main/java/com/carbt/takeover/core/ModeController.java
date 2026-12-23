@@ -72,6 +72,7 @@ public class ModeController {
     private final Context ctx;
     private Progress progress;
     private boolean scriptRan;
+    private boolean scriptStuck;   // 脚本超时且没能确认结束
 
     public ModeController(Context c, VehicleProfile p) {
         this.p = p;
@@ -102,7 +103,10 @@ public class ModeController {
         } catch (RootException e) {
             s.rootError = e.getMessage();
         }
-        if (vendor.supported()) {
+        if (vendor.supported() && nativeUsedThisBoot()) {
+            // 绑定厂家服务会把厂家蓝牙程序拉起来。原生用过芯片后，连“只读状态”也不能碰它
+            s.vendorError = VENDOR_LOCKED;
+        } else if (vendor.supported()) {
             try {
                 s.vendorEnabled = vendor.isEnabled();
                 s.vendorCode = vendor.getState();
@@ -114,6 +118,59 @@ public class ModeController {
         }
         s.nativeEnabled = NativeBt.isEnabled();
         return s;
+    }
+
+    private static final String VENDOR_LOCKED = "本次开机原生蓝牙用过蓝牙芯片，重启车机后才能使用";
+
+    /** 本次开机原生用过芯片：App 不再调用厂家接口（绑定、开关都会拉起厂家蓝牙程序，可能导致车机重启） */
+    private boolean nativeUsedThisBoot() { return Prefs.nativeUsed(ctx, bootId()); }
+
+    /**
+     * 执行切换 / 恢复脚本。超时时 destroy() 只能结束 su 客户端，root 下的脚本还会继续跑，
+     * 之后再执行回滚就成了两个脚本同时操作芯片。所以让脚本先报出自己的 pid，超时后用 root 杀掉并确认。
+     */
+    private RootShell.Result runSwitchScript(String script) {
+        scriptStuck = false;
+        RootShell.Result r = RootShell.runScript("echo SCRIPT_PID=$$\n" + script,
+                Math.max(MIN_SWITCH_TIMEOUT_SEC, p.timing.scriptTimeoutSec));
+        if (r.out.contains("STEP=restart_native_service") || r.out.contains("NATIVE_USED_THIS_BOOT=1")) {
+            Prefs.markNativeUsed(ctx, bootId());
+        }
+        if (r.timedOut) scriptStuck = !killScript(r.out);
+        return r;
+    }
+
+    /** 脚本里各步等待加起来最多约 80 秒，超时必须比它长，否则会在切换中途把脚本掐断 */
+    private static final int MIN_SWITCH_TIMEOUT_SEC = 120;
+
+    /** 返回 true = 确认脚本已经不在运行 */
+    private boolean killScript(String out) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("SCRIPT_PID=(\\d+)").matcher(out);
+        if (!m.find()) {
+            log.e("脚本超时，且没有拿到脚本 pid，无法确认它是否还在运行");
+            return false;
+        }
+        String pid = m.group(1);
+        RootShell.Result k = RootShell.runScript(killScriptCmd(pid), 15);
+        boolean gone = k.out.contains("SCRIPT_GONE");
+        log.w("脚本超时，结束残留脚本 pid=" + pid + "：" + (gone ? "已结束" : "未能确认结束"));
+        return gone;
+    }
+
+    /** 只剩僵尸（State: Z，父进程还没回收）也算已结束 */
+    static String killScriptCmd(String pid) {
+        return "kill -9 " + pid + " 2>/dev/null; sleep 1\n"
+                + "if [ -d /proc/" + pid + " ] && ! grep 'State:.*Z' /proc/" + pid + "/status >/dev/null 2>&1; "
+                + "then echo SCRIPT_ALIVE; else echo SCRIPT_GONE; fi";
+    }
+
+    /** 停原生服务前先让原生蓝牙彻底关闭。返回 false = 还在开关过程中，这时不能动 mtkbt */
+    private boolean ensureNativeOff() {
+        if (NativeBt.isFullyOff()) return true;
+        stage("等待原生蓝牙完全关闭");
+        if (!NativeBt.setEnabledAndWait(false, p, log)) return false;
+        sleep(1000);   // 给芯片下电留点余量
+        return NativeBt.isFullyOff();
     }
 
     // ================================================================ 操作入口
@@ -223,10 +280,12 @@ public class ModeController {
         log.i("切换前状态（" + mode.label + "）\n" + st.summary());
 
         if (mode != Mode.NATIVE) {
-            if (vendor.supported()) {
+            if (vendor.supported() && nativeUsedThisBoot()) {
+                log.w("跳过厂家接口：" + VENDOR_LOCKED);
+            } else if (vendor.supported()) {
                 stage("通过厂家接口关闭" + p.vendor.label);
                 try {
-                    boolean accepted = vendor.setEnabled(false);
+                    boolean accepted = st.vendorPkgDisabled ? vendor.setEnabled(false) : vendorOffWithRetry();
                     log.i(vendor.name() + " setEnabled(false) 接受=" + accepted);
                     boolean off = confirm("厂家蓝牙已关闭", () -> !vendor.isEnabled());
                     if (!off && mode == Mode.VENDOR) {
@@ -249,9 +308,17 @@ public class ModeController {
                 log.w("该车型未配置厂家开关，直接进行服务级切换");
             }
 
+            // 切换脚本会重启 mtkbt：原生蓝牙必须先处于彻底关闭状态
+            if (!ensureNativeOff()) {
+                if (nativeUsedThisBoot()) {
+                    return fail("native_busy", "原生蓝牙一直没有完全关闭，继续切换可能让车机重启，已中止。请重启车机后再试");
+                }
+                log.w("原生蓝牙没有回到关闭状态，但本次开机还没有接管过芯片，继续切换");
+            }
+
             stage("执行切换脚本");
             scriptRan = true;
-            RootShell.Result r = RootShell.runScript(ScriptBuilder.switchNative(p), p.timing.scriptTimeoutSec);
+            RootShell.Result r = runSwitchScript(ScriptBuilder.switchNative(p));
             log.i("切换脚本输出：\n" + r.describe());
             if (!r.out.contains(ScriptBuilder.MARK_NATIVE)) {
                 return fail("script", "切换脚本未完成：" + firstError(r));
@@ -286,8 +353,18 @@ public class ModeController {
         log.w("切换失败，开始自动回滚到" + p.vendor.label);
         stage("切换失败，自动回滚中");
         try {
-            if (Boolean.TRUE.equals(NativeBt.isEnabled())) NativeBt.setEnabledAndWait(false, p, log);
-            RootShell.Result r = RootShell.runScript(ScriptBuilder.restoreVendor(p), p.timing.scriptTimeoutSec);
+            if (scriptStuck) {
+                return new Result(false, original.stage, original.message + "；切换脚本卡住且无法结束，为避免车机卡死没有自动回滚。"
+                        + "请重启车机，再点“切回" + p.vendor.label + "”", true);
+            }
+            // 打开超时不等于没在打开：可能还停在“正在打开”，这时强杀 mtkbt 会让芯片初始化中断
+            boolean nativeOff = ensureNativeOff();
+            if (!nativeOff && p.scripts.restoreVendor != null) {
+                return new Result(false, original.stage, original.message + "；原生蓝牙没有完全关闭，为避免车机卡死没有自动回滚。"
+                        + "请重启车机，再点“切回" + p.vendor.label + "”", true);
+            }
+            if (!nativeOff) log.w("原生蓝牙没有完全关闭，回滚时不停原生服务、不启动厂家服务，等重启恢复");
+            RootShell.Result r = runSwitchScript(ScriptBuilder.restoreVendor(p, nativeOff));
             log.i("回滚脚本输出：\n" + r.describe());
             if (!r.out.contains(ScriptBuilder.MARK_VENDOR)) {
                 return fail(original.stage, original.message + "；自动回滚也失败（" + firstError(r) + "），请重启车机恢复");
@@ -322,16 +399,14 @@ public class ModeController {
             return fail("connected", "原生蓝牙有设备连接中，未切换。断开后再试，或手动强制切换");
         }
 
-        Boolean nativeOn = NativeBt.isEnabled();
-        if (Boolean.TRUE.equals(nativeOn)) {
-            stage("关闭原生蓝牙");
-            if (!NativeBt.setEnabledAndWait(false, p, log)) {
-                return fail("native_off", "原生蓝牙关闭未完成，已中止");
-            }
+        boolean nativeOff = ensureNativeOff();
+        if (!nativeOff && p.scripts.restoreVendor != null) {
+            return fail("native_off", "原生蓝牙关闭未完成，已中止");   // 自定义脚本会做什么不可知，不冒险执行
         }
+        if (!nativeOff) log.w("原生蓝牙没有完全关闭，只恢复配置，不停原生服务、不启动厂家服务，等重启恢复");
 
         stage("执行恢复脚本");
-        RootShell.Result r = RootShell.runScript(ScriptBuilder.restoreVendor(p), p.timing.scriptTimeoutSec);
+        RootShell.Result r = runSwitchScript(ScriptBuilder.restoreVendor(p, nativeOff));
         log.i("恢复脚本输出：\n" + r.describe());
         // 恢复脚本刚 pm enable 了厂家包，允许厂家接口重新尝试绑定
         com.carbt.takeover.vendor.NforetekAidlDriver.resetBreaker();
@@ -364,8 +439,23 @@ public class ModeController {
         return Result.ok("已切回" + p.vendor.label + "并开启");
     }
 
+    /**
+     * 开机时系统很忙，厂家服务第一次绑定常常超时。直接放弃就会跳过“正常关闭”、在手机还连着时强杀厂家服务，
+     * 所以隔几秒再试一次。只多试一次：厂家程序本身损坏时，每次绑定都会让它崩溃一次。
+     */
+    private boolean vendorOffWithRetry() throws VendorBtDriver.DriverException {
+        try {
+            return vendor.setEnabled(false);
+        } catch (VendorBtDriver.DriverException e) {
+            log.w("厂家接口第一次调用失败，5 秒后再试一次：" + e.getMessage());
+            sleep(5000);
+            return vendor.setEnabled(false);
+        }
+    }
+
     private Result doSetVendor(boolean on) throws Exception {
         if (!vendor.supported()) return fail("vendor_api", "该车型没有配置厂家蓝牙开关");
+        if (nativeUsedThisBoot()) return fail("vendor_locked", VENDOR_LOCKED);
         stage((on ? "打开" : "关闭") + p.vendor.label);
         try {
             boolean accepted = vendor.setEnabled(on);
