@@ -20,6 +20,7 @@ import com.carbt.takeover.core.ModeController;
 import com.carbt.takeover.core.NativeBt;
 import com.carbt.takeover.core.OpLog;
 import com.carbt.takeover.core.Prefs;
+import com.carbt.takeover.probe.NativeCheck;
 import com.carbt.takeover.probe.ProbeAnalyzer;
 import com.carbt.takeover.probe.Prober;
 import com.carbt.takeover.profile.ProfileJson;
@@ -35,7 +36,7 @@ public class ProbeActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private View cardKind;
-    private TextView tvKind, tvResult;
+    private TextView tvNative, tvKind, tvResult;
     private Button btnProbe, btnDiag, btnDraft, btnNativeOn;
     private volatile Prober.Outcome outcome;
 
@@ -45,6 +46,7 @@ public class ProbeActivity extends Activity {
         setContentView(R.layout.activity_probe);
         com.carbt.takeover.core.RootShell.init(this);
         cardKind = findViewById(R.id.cardKind);
+        tvNative = (TextView) findViewById(R.id.tvNative);
         tvKind = (TextView) findViewById(R.id.tvKind);
         tvResult = (TextView) findViewById(R.id.tvResult);
         btnProbe = (Button) findViewById(R.id.btnProbe);
@@ -75,7 +77,8 @@ public class ProbeActivity extends Activity {
             return;
         }
         btnProbe.setEnabled(false);
-        tvKind.setText("探测中…");
+        tvNative.setText("探测中…");
+        tvKind.setText("");
         badge(0xFF333333);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -91,23 +94,24 @@ public class ProbeActivity extends Activity {
         btnDiag.setEnabled(true);
         btnNativeOn.setVisibility(canOpenNativeDirectly(o) ? View.VISIBLE : View.GONE);
         if (o.error != null) {
-            tvKind.setText("探测失败");
-            badge(0xFF7A2323);
-            tvResult.setText(o.error + "\n\n" + (o.shell == null ? "" : o.shell.describe()));
+            showVerdict(o.nativeCheck);
+            tvKind.setText("探测没能完成（多半是没有 root），只查到一部分");
+            tvResult.setText(o.nativeCheck.text() + "\n探测错误：" + o.error + "\n\n" + (o.shell == null ? "" : o.shell.describe()));
             btnDraft.setEnabled(false);
             return;
         }
         ProbeAnalyzer.Analysis a = o.analysis;
-        tvKind.setText(a.kind.title);
-        int color;
-        switch (a.kind) {
-            case MTK_SHARED: case NATIVE_FREE: case DUAL_RADIO: color = 0xFF1E7D4F; break;
-            case UART_MODULE_SOC_FREE: case UART_MODULE: case UNKNOWN: color = 0xFF8A5A12; break;
-            default: color = 0xFF7A2323;
-        }
-        badge(color);
+        showVerdict(o.nativeCheck);
+        tvKind.setText("蓝牙结构：" + a.kind.title);
         tvResult.setText(a.text() + (a.draftJson != null ? "\n可点“导入草稿配置”查看并导入。" : "\n这种情况不生成草稿，建议导出诊断包。"));
         btnDraft.setEnabled(a.draftJson != null);
+    }
+
+    /** 大字直接回答“有没有原生蓝牙” */
+    private void showVerdict(NativeCheck c) {
+        tvNative.setText(c.verdict.title);
+        badge(c.verdict.level == NativeCheck.Level.GOOD ? 0xFF1E7D4F
+                : c.verdict.level == NativeCheck.Level.BAD ? 0xFF7A2323 : 0xFF8A5A12);
     }
 
     /** 这几种结论生成的都是“仅原生开关”草稿：不碰厂家蓝牙，直接开原生是安全的 */
@@ -151,6 +155,7 @@ public class ProbeActivity extends Activity {
                     btnNativeOn.setEnabled(true);
                     btnNativeOn.setText("直接打开原生蓝牙");
                     if (success) {
+                        probe();   // 重新探测，让上面的结论变成“正在工作”
                         new AlertDialog.Builder(ProbeActivity.this)
                                 .setTitle("原生蓝牙已打开")
                                 .setMessage((btName != null ? "蓝牙名称：" + btName + "\n\n" : "")

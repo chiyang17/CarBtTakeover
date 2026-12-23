@@ -368,7 +368,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         } else {
             tvProfile.setText("未选择");
             tvMode.setText("未选择车型");
-            tvModeHint.setText("列表里没有你的车，点“通用探测”");
+            tvModeHint.setText("列表里没有你的车，点“通用探测”，看看有没有原生蓝牙");
             badge(0xFF2A3B4D);
         }
         setButtonsEnabled(has && !busy);

@@ -37,6 +37,8 @@ public final class Prober {
         public ProbeAnalyzer.AppSide app;
         public ProbeAnalyzer.Analysis analysis;
         public String error;
+        /** 到底有没有原生蓝牙。拿不到 root 时也有（只用 App 自己能查到的信息） */
+        public NativeCheck nativeCheck;
         public long time;
     }
 
@@ -53,6 +55,8 @@ public final class Prober {
         if (o.shell.error != null || o.shell.timedOut) {
             o.error = o.shell.error != null ? o.shell.error : "探测脚本超时";
             log.e("探测失败：" + o.error);
+            o.app = appSide(c, new ProbeResult(), o.time);
+            o.nativeCheck = NativeCheck.evaluate(null, o.app, new java.util.ArrayList<String>(), false, false);
             return o;
         }
         o.result = ProbeResult.parse(o.shell.out);
@@ -60,7 +64,8 @@ public final class Prober {
         o.app = appSide(c, o.result, o.time);
         o.app.packagesFromApp = pkgsFromApp;
         o.analysis = ProbeAnalyzer.analyze(o.result, o.app);
-        log.i("探测结论：" + o.analysis.kind.title);
+        o.nativeCheck = o.analysis.nativeCheck;
+        log.i("探测结论：" + o.nativeCheck.verdict.title + "；" + o.analysis.kind.title);
         return o;
     }
 
@@ -69,7 +74,9 @@ public final class Prober {
         a.selfPackage = c.getPackageName();
         a.timestamp = new SimpleDateFormat("yyyyMMddHHmm", Locale.US).format(new Date(time));
         try {
-            a.adapterPresent = BluetoothAdapter.getDefaultAdapter() != null;
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            a.adapterPresent = ad != null;
+            a.adapterOn = ad != null && ad.isEnabled();
         } catch (Throwable t) {
             a.adapterPresent = false;
         }
@@ -175,7 +182,10 @@ public final class Prober {
             if (o.app.packagesFromApp) sb.append("包列表：root 下 pm 没有输出，改由 App 读取\n");
         }
         sb.append('\n');
-        if (o.error != null) sb.append("探测错误：").append(o.error).append("\n\n");
+        if (o.error != null) {
+            sb.append("探测错误：").append(o.error).append("\n\n");
+            if (o.nativeCheck != null) sb.append(o.nativeCheck.text()).append('\n');
+        }
         if (o.analysis != null) {
             sb.append("## 自动分析\n").append(o.analysis.text()).append('\n');
             if (o.analysis.draftJson != null) sb.append("## 草稿配置\n").append(o.analysis.draftJson).append("\n\n");

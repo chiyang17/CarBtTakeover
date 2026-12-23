@@ -37,6 +37,8 @@ public final class ProbeAnalyzer {
     /** App 侧（需要 Android API）提供的信息 */
     public static class AppSide {
         public boolean adapterPresent;
+        /** 原生蓝牙当前是否已打开 */
+        public boolean adapterOn;
         public String selfPackage = "com.carbt.takeover";
         /** 含有 nForeTek 蓝牙服务组件的包 -> 服务类名 */
         public Map<String, String> nforetekServices;
@@ -57,10 +59,12 @@ public final class ProbeAnalyzer {
         public final List<String> findings = new ArrayList<>();  // 依据
         public final List<String> advice = new ArrayList<>();    // 建议
         public String draftJson;                                  // 可生成时非空
+        public NativeCheck nativeCheck;                           // 到底有没有原生蓝牙
 
         public String text() {
             StringBuilder sb = new StringBuilder();
-            sb.append("结论：").append(kind.title).append('\n').append(kind.desc).append("\n\n");
+            if (nativeCheck != null) sb.append(nativeCheck.text()).append("\n");
+            sb.append("蓝牙结构：").append(kind.title).append('\n').append(kind.desc).append("\n\n");
             sb.append("依据：\n");
             for (String f : findings) sb.append("· ").append(f).append('\n');
             if (!advice.isEmpty()) {
@@ -232,6 +236,8 @@ public final class ProbeAnalyzer {
             }
         }
         if (app.packagesFromApp) a.findings.add("root 下 pm 没有输出软件包列表，已改由 App 读取");
+
+        a.nativeCheck = NativeCheck.evaluate(r, app, nativeNodes, mtk, a.kind == Kind.MTK_SHARED);
 
         // ---------- 3. 建议与草稿
         switch (a.kind) {
