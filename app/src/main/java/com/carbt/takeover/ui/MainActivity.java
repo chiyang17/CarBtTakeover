@@ -46,7 +46,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private View cardMode, cardProgress, cardNative, nativeDot;
     private TextView tvProfile, tvMode, tvModeHint, tvStage, tvState, tvLog, tvVendorSection, tvNativeValue, tvNativeDetail;
-    private volatile Prober.Outcome lastProbe;
+    private volatile Prober.Outcome lastProbe;   // 完整探测（带芯片，需 root）
+    private volatile NativeCheck lastQuick;      // 快速判断（无 root）
     private boolean nativeChecking;
     private Button btnToggleState, btnToggleLog;
     private Button[] actionButtons;
@@ -337,7 +338,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         tvLog.setText(log.recentText());
         updateCaptureBtn();
         loadProfileThenRefresh();
-        checkNative(false);
+        quickNative();   // 进首页只做无 root 的快速判断，不弹授权；芯片等点卡片再用 root 查
     }
 
     @Override
@@ -501,7 +502,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
                         setBusy(false, null);
                         showStatus(s);
                         bindProfile();
-                        checkNative(true);
+                        fullNative();   // 切换成功后 root 已在手，顺便做完整判断（谁在工作可能变了）
                         // 切回厂家蓝牙成功后，提示可选重启（部分车机切回后需重启才能完全恢复）
                         if (op == Op.TO_VENDOR && r.ok) {
                             // 开机自启若开着且目标是原生，重启后会又被切回原生——顺手关掉
@@ -593,11 +594,31 @@ public class MainActivity extends Activity implements OpLog.Listener {
      * 判断并在首页显示「这台车到底有没有原生蓝牙」。独立于车型，没选车型也能用。
      * 在后台跑一次只读探测（复用同一个 root 会话，不额外提权）。force=false 时已检测过就直接用缓存。
      */
-    private void checkNative(boolean force) {
+    /** 进首页的快速判断：不需要 root，只看蓝牙程序和系统接口。已有完整结果就直接用。 */
+    private void quickNative() {
         if (nativeChecking) return;
-        if (!force && lastProbe != null) { showNative(lastProbe.nativeCheck); return; }
-        nativeChecking = true;
+        if (lastProbe != null) { showNative(lastProbe.nativeCheck, false); return; }
+        if (lastQuick != null) { showNative(lastQuick, true); return; }
         tvNativeValue.setText("检测中…");
+        tvNativeDetail.setText("正在读取蓝牙程序 / 系统接口");
+        setDot(0xFF6B7A8D);
+        WORKER.execute(new Runnable() {
+            @Override public void run() {
+                final NativeCheck c = Prober.quickNativeCheck(MainActivity.this);
+                ui.post(new Runnable() { @Override public void run() {
+                    lastQuick = c;
+                    if (lastProbe == null) showNative(c, true);
+                }});
+            }
+        });
+    }
+
+    /** 完整判断：用 root 把芯片/驱动也查出来。点卡片或切换后调用（这时才需要授权）。 */
+    private void fullNative() {
+        if (nativeChecking) return;
+        if (ModeController.isBusy()) { toast("正在切换中，完成后再检测"); return; }
+        nativeChecking = true;
+        tvNativeValue.setText("检测中…（需要 root）");
         tvNativeDetail.setText("正在读取蓝牙程序 / 接口 / 驱动 / 芯片");
         setDot(0xFF6B7A8D);
         WORKER.execute(new Runnable() {
@@ -606,36 +627,36 @@ public class MainActivity extends Activity implements OpLog.Listener {
                 ui.post(new Runnable() { @Override public void run() {
                     nativeChecking = false;
                     lastProbe = o;
-                    showNative(o.nativeCheck);
+                    showNative(o.nativeCheck, false);
                 }});
             }
         });
     }
 
-    private void showNative(NativeCheck c) {
+    private void showNative(NativeCheck c, boolean quick) {
         if (c == null) { tvNativeValue.setText("未检测"); tvNativeDetail.setText("轻触检测"); setDot(0xFF6B7A8D); return; }
         tvNativeValue.setText(c.verdict.title);
         int color = c.verdict.level == NativeCheck.Level.GOOD ? 0xFF22C55E
                 : c.verdict.level == NativeCheck.Level.BAD ? 0xFFEF4444 : 0xFFF59E0B;
         tvNativeValue.setTextColor(color);
         setDot(color);
-        tvNativeDetail.setText("轻触查看详情 / 重新检测");
+        tvNativeDetail.setText(quick ? "轻触用 root 确认芯片、看能不能用" : "轻触查看详情 / 重新检测");
     }
 
     private void setDot(int color) { setBg(nativeDot, color, 6); }
 
-    /** 点卡片：有结果就弹详情（可重新检测），没有就立刻检测一次 */
+    /** 点卡片：有完整结果就弹详情（可重新检测），否则用 root 做一次完整检测 */
     private void onNativeCardTap() {
         if (ModeController.isBusy()) { toast("正在切换中，完成后再检测"); return; }
         final Prober.Outcome o = lastProbe;
-        if (o == null || o.nativeCheck == null) { checkNative(true); return; }
+        if (o == null || o.nativeCheck == null) { fullNative(); return; }
         new AlertDialog.Builder(this)
                 .setTitle("有没有原生蓝牙")
                 .setMessage(o.nativeCheck.text()
                         + (o.error != null ? "\n探测未完成（多半是没有 root）：" + o.error : ""))
                 .setPositiveButton("好", null)
                 .setNeutralButton("重新检测", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) { checkNative(true); }
+                    @Override public void onClick(DialogInterface d, int w) { fullNative(); }
                 })
                 .show();
     }
