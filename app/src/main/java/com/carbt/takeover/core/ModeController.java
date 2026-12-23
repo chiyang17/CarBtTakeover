@@ -126,43 +126,25 @@ public class ModeController {
     private boolean nativeUsedThisBoot() { return Prefs.nativeUsed(ctx, bootId()); }
 
     /**
-     * 执行切换 / 恢复脚本。超时时 destroy() 只能结束 su 客户端，root 下的脚本还会继续跑，
-     * 之后再执行回滚就成了两个脚本同时操作芯片。所以让脚本先报出自己的 pid，超时后用 root 杀掉并确认。
+     * 执行切换 / 恢复脚本。root 会话是常驻的（整个过程只提权一次）：脚本作为后台作业跑，超时时 RootShell
+     * 会在同一会话里杀掉卡住的作业、把会话留给回滚用，r.stuck 表示没能确认结束（这时不敢回滚）。
      */
     private RootShell.Result runSwitchScript(String script) {
         scriptStuck = false;
-        RootShell.Result r = RootShell.runScript("echo SCRIPT_PID=$$\n" + script,
+        RootShell.Result r = RootShell.runScript(script,
                 Math.max(MIN_SWITCH_TIMEOUT_SEC, p.timing.scriptTimeoutSec));
         if (r.out.contains("STEP=restart_native_service") || r.out.contains("NATIVE_USED_THIS_BOOT=1")) {
             Prefs.markNativeUsed(ctx, bootId());
         }
-        if (r.timedOut) scriptStuck = !killScript(r.out);
+        if (r.timedOut) {
+            scriptStuck = r.stuck;
+            log.w("切换脚本超时" + (r.stuck ? "，且未能确认结束残留脚本" : "，已结束残留脚本"));
+        }
         return r;
     }
 
     /** 脚本里各步等待加起来最多约 80 秒，超时必须比它长，否则会在切换中途把脚本掐断 */
     private static final int MIN_SWITCH_TIMEOUT_SEC = 120;
-
-    /** 返回 true = 确认脚本已经不在运行 */
-    private boolean killScript(String out) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("SCRIPT_PID=(\\d+)").matcher(out);
-        if (!m.find()) {
-            log.e("脚本超时，且没有拿到脚本 pid，无法确认它是否还在运行");
-            return false;
-        }
-        String pid = m.group(1);
-        RootShell.Result k = RootShell.runScript(killScriptCmd(pid), 15);
-        boolean gone = k.out.contains("SCRIPT_GONE");
-        log.w("脚本超时，结束残留脚本 pid=" + pid + "：" + (gone ? "已结束" : "未能确认结束"));
-        return gone;
-    }
-
-    /** 只剩僵尸（State: Z，父进程还没回收）也算已结束 */
-    static String killScriptCmd(String pid) {
-        return "kill -9 " + pid + " 2>/dev/null; sleep 1\n"
-                + "if [ -d /proc/" + pid + " ] && ! grep 'State:.*Z' /proc/" + pid + "/status >/dev/null 2>&1; "
-                + "then echo SCRIPT_ALIVE; else echo SCRIPT_GONE; fi";
-    }
 
     /** 停原生服务前先让原生蓝牙彻底关闭。返回 false = 还在开关过程中，这时不能动 mtkbt */
     private boolean ensureNativeOff() {
