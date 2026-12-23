@@ -18,6 +18,7 @@ public final class NativeCheck {
         PRESENT("有原生蓝牙", "程序、接口齐全，也找到了蓝牙芯片的痕迹。能不能用，打开一次就知道。", Level.GOOD),
         PRESENT_SHARED("有原生蓝牙，但芯片被原车蓝牙占着", "两边用同一块蓝牙芯片，要先“切到原生蓝牙”才能用，不能直接打开。", Level.GOOD),
         NO_CHIP_FOUND("系统带原生蓝牙，但没找到芯片", "程序和接口都在，但没看到原生蓝牙能用的芯片。可能是没有，也可能是这款芯片还不认识。", Level.UNSURE),
+        PROGRAM_PRESENT("系统里有原生蓝牙程序", "程序和系统接口都在，还没用 root 确认芯片。点一下用 root 查芯片、看能不能用。", Level.UNSURE),
         DISABLED("有原生蓝牙，但被停用了", "系统里有原生蓝牙程序，只是被停用，重新启用后才能判断能不能用。", Level.UNSURE),
         ABSENT("没有原生蓝牙", "系统里缺少原生蓝牙必需的部分，软件补不出来。原车蓝牙不受影响。", Level.BAD),
         UNSURE("不能确定有没有原生蓝牙", "查到的信息不够或互相矛盾，请导出诊断包发给开发者。", Level.UNSURE);
@@ -109,7 +110,7 @@ public final class NativeCheck {
         if (app.adapterOn) c.verdict = Verdict.WORKING;   // 能打开，说明四样都在，比任何推断都可靠
         else if (disabled) c.verdict = Verdict.DISABLED;
         else if (Boolean.FALSE.equals(program)) c.verdict = Verdict.ABSENT;
-        else if (r == null) c.verdict = Verdict.UNSURE;
+        else if (r == null) c.verdict = app.adapterPresent ? Verdict.PROGRAM_PRESENT : Verdict.UNSURE;
         else if (!app.adapterPresent && !driver) c.verdict = Verdict.ABSENT;
         else if (!app.adapterPresent || (program == null && app.nativeBtChecked)) c.verdict = Verdict.UNSURE;
         else if (shared) c.verdict = Verdict.PRESENT_SHARED;

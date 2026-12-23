@@ -69,6 +69,12 @@ public final class Prober {
         return o;
     }
 
+    /** 不需要 root 的快速判断：只看蓝牙程序和系统接口，芯片/驱动留到完整探测（点卡片时）。 */
+    public static NativeCheck quickNativeCheck(Context c) {
+        ProbeAnalyzer.AppSide a = appSide(c, new ProbeResult(), System.currentTimeMillis());
+        return NativeCheck.evaluate(null, a, new java.util.ArrayList<String>(), false, false);
+    }
+
     static ProbeAnalyzer.AppSide appSide(Context c, ProbeResult r, long time) {
         ProbeAnalyzer.AppSide a = new ProbeAnalyzer.AppSide();
         a.selfPackage = c.getPackageName();
