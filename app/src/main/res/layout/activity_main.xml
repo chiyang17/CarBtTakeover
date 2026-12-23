@@ -188,6 +188,20 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- 智能主按钮：按当前模式显示「让蓝牙能用」或「恢复原车」 -->
+        <Button
+            android:id="@+id/btnPrimary"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/btn_green"
+            android:stateListAnimator="@null"
+            android:text="让蓝牙能正常用"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- 进度条 + 阶段提示 -->
         <LinearLayout
             android:id="@+id/cardProgress"
@@ -216,6 +230,21 @@
                 android:textColor="@color/text"
                 android:textSize="15sp" />
         </LinearLayout>
+
+        <!-- 高级操作（手动开关 / 切换），默认折叠 -->
+        <Button
+            android:id="@+id/btnAdvanced"
+            style="@style/BtnGhost"
+            android:layout_width="match_parent"
+            android:layout_marginBottom="12dp"
+            android:text="高级操作（手动切换 / 开关） ▾" />
+
+        <LinearLayout
+            android:id="@+id/advancedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
 
         <!-- 切换模式 -->
         <LinearLayout style="@style/Card">
@@ -297,6 +326,9 @@
                     android:text="关" />
             </LinearLayout>
         </LinearLayout>
+
+        </LinearLayout>
+        <!-- /advancedBox -->
 
         <!-- 状态详情（可折叠） -->
         <LinearLayout style="@style/Card">

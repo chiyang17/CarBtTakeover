@@ -44,7 +44,8 @@ public class MainActivity extends Activity implements OpLog.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private VehicleProfile profile;
 
-    private View cardMode, cardProgress, cardNative, nativeDot;
+    private View cardMode, cardProgress, cardNative, nativeDot, advancedBox;
+    private Button btnPrimary, btnAdvanced;
     private TextView tvProfile, tvMode, tvModeHint, tvStage, tvState, tvLog, tvVendorSection, tvNativeValue, tvNativeDetail;
     private volatile Prober.Outcome lastProbe;   // 完整探测（带芯片，需 root）
     private volatile NativeCheck lastQuick;      // 快速判断（无 root）
@@ -62,6 +63,19 @@ public class MainActivity extends Activity implements OpLog.Listener {
         com.carbt.takeover.core.RootShell.init(this);
         cardMode = findViewById(R.id.cardMode);
         cardNative = findViewById(R.id.cardNative);
+        advancedBox = findViewById(R.id.advancedBox);
+        btnPrimary = (Button) findViewById(R.id.btnPrimary);
+        btnAdvanced = (Button) findViewById(R.id.btnAdvanced);
+        btnPrimary.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (profile != null) confirmSwitch(lastMode != Mode.NATIVE); }
+        });
+        btnAdvanced.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean show = advancedBox.getVisibility() != View.VISIBLE;
+                advancedBox.setVisibility(show ? View.VISIBLE : View.GONE);
+                btnAdvanced.setText(show ? "高级操作（手动切换 / 开关） ▴" : "高级操作（手动切换 / 开关） ▾");
+            }
+        });
         nativeDot = findViewById(R.id.nativeDot);
         tvNativeValue = (TextView) findViewById(R.id.tvNativeValue);
         tvNativeDetail = (TextView) findViewById(R.id.tvNativeDetail);
@@ -391,6 +405,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         boolean canSwitch = has && !busy && !profile.nativeOnly;
         dim(R.id.btnToNative, canSwitch);
         dim(R.id.btnToVendor, canSwitch);
+        updatePrimary();
     }
 
     // ------------------------------------------------------------------ 操作
@@ -511,11 +526,45 @@ public class MainActivity extends Activity implements OpLog.Listener {
                         } else if (r.needReboot) {
                             // 切换失败已撤销，但没有现场重启厂家服务：必须重启车机才能恢复原车蓝牙
                             promptRebootAfterRollback(r);
+                        } else if (op == Op.TO_NATIVE && r.ok) {
+                            showNativeSuccess();
                         } else resultDialog(r);
                     }
                 });
             }
         });
+    }
+
+    /** 切到原生成功：大字显示蓝牙名 + 一键去配对 / 一键开机自动切，省得用户不知道下一步 */
+    private void showNativeSuccess() {
+        String name = null;
+        try { if (NativeBt.adapter() != null) name = NativeBt.adapter().getName(); } catch (Throwable ignore) {}
+        StringBuilder msg = new StringBuilder();
+        if (name != null && !name.isEmpty()) msg.append("蓝牙名称：").append(name).append("\n\n");
+        msg.append("现在用手机搜索这个名字并配对、连接。车机这边没有系统蓝牙设置时，可点下面「去配对手机」。");
+        msg.append("\n\n切换不是永久的，重启车机会恢复原车蓝牙。");
+        boolean bootOn = Prefs.bootEnabled(this) && "native".equals(Prefs.bootTarget(this));
+        boolean canBoot = profile != null && !profile.nativeOnly && !bootOn;
+        if (bootOn) msg.append("已开启开机自动切到原生蓝牙，重启后也会自动切。");
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("✅ 已切到原生蓝牙")
+                .setMessage(msg)
+                .setPositiveButton("去配对手机", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        startActivity(new Intent(MainActivity.this, BluetoothActivity.class));
+                    }
+                })
+                .setNegativeButton("知道了", null);
+        if (canBoot) {
+            b.setNeutralButton("以后开机自动切", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    Prefs.setBootEnabled(MainActivity.this, true);
+                    Prefs.setBootTarget(MainActivity.this, "native");
+                    toast("已设为：开机自动切到原生蓝牙（可在设置里关闭）");
+                }
+            });
+        }
+        b.show();
     }
 
     private void resultDialog(ModeController.Result r) {
@@ -689,6 +738,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         }
         String label = s.mode == Mode.VENDOR ? profile.vendor.label : s.mode.label;
         tvMode.setText(label);
+        updatePrimary();
         switch (s.mode) {
             case NATIVE: badge(0xFF1E7D4F); break;
             case VENDOR: badge(0xFF245C9E); break;
@@ -708,6 +758,19 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private void badge(int color) { setBg(cardMode, color, 18); }
 
+    /** 智能主按钮：原生模式→恢复原车；其它→让蓝牙能用。没选车型 / 仅原生开关的车型不显示。 */
+    private void updatePrimary() {
+        boolean show = profile != null && !profile.nativeOnly;
+        btnPrimary.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        boolean toVendor = lastMode == Mode.NATIVE;
+        btnPrimary.setText(toVendor ? "恢复原车蓝牙" : "让蓝牙能正常用");
+        setBg(btnPrimary, toVendor ? 0xFF3B82F6 : 0xFF1E7D4F, 14);
+        btnPrimary.setTextColor(0xFFFFFFFF);
+        btnPrimary.setEnabled(!ModeController.isBusy());
+        btnPrimary.setAlpha(ModeController.isBusy() ? 0.45f : 1f);
+    }
+
     private void setBg(View v, int color, int radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
@@ -724,6 +787,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
             findViewById(R.id.btnVendorOff).setEnabled(false);
             findViewById(R.id.btnToNative).setEnabled(false);
             findViewById(R.id.btnToVendor).setEnabled(false);
+            btnPrimary.setEnabled(false); btnPrimary.setAlpha(0.45f);
         } else {
             bindProfile();
         }

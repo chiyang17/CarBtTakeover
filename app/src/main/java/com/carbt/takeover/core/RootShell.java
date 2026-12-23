@@ -86,6 +86,9 @@ public final class RootShell {
 
     public static String currentMethod() { return method(); }
 
+    /** 本次常驻会话实际使用的方式（可能因自动兜底而与设置不同）。没有会话时返回设置值。 */
+    public static String effectiveMethod() { return Session.effective != null ? Session.effective : method(); }
+
     /**
      * 直接使用用户放在 /data/local/tmp/mtk-su 的二进制（软件不负责拷贝）。
      * 存在则返回其路径；不存在返回 null。
@@ -126,6 +129,7 @@ public final class RootShell {
         private static Thread reader;
         private static final StringBuilder buf = new StringBuilder();
         private static volatile boolean alive;
+        static volatile String effective;   // 实际使用的方式 su / mtksu
         private static long seq;
         private static String token = "";
 
@@ -242,17 +246,28 @@ public final class RootShell {
             if (alive && proc != null) return null;
             kill();
 
+            // 自动识别：按设置优先，不可用时自动兜底到另一种，省得用户手动纠结 su / mtk-su
             String[] argv;
             File workDir = null;
-            if ("mtksu".equals(method())) {
-                String exec = prepareMtksu();
-                if (exec == null) return "未找到 mtk-su，请放到 " + MTKSU_PATH + " 并赋可执行权限（adb push 后 chmod 755）";
-                argv = new String[]{exec};              // mtk-su 是交互式 root shell，从 stdin 喂命令
-                workDir = new File(exec).getParentFile(); // 必须在自身目录下运行
+            String want = method();
+            String mtk = prepareMtksu();   // 非空 = mtk-su 二进制已就位
+            if ("mtksu".equals(want)) {
+                if (mtk != null) {
+                    argv = new String[]{mtk}; workDir = new File(mtk).getParentFile(); effective = "mtksu";
+                } else {
+                    String su = findSu(timeoutSec);
+                    if (su == null) return "未找到 mtk-su（" + MTKSU_PATH + "），也没有可用的 su";
+                    argv = new String[]{su}; effective = "su";   // 设了 mtk-su 但没放二进制，有 su 就用 su
+                }
             } else {
                 String su = findSu(timeoutSec);
-                if (su == null) return "没有可用的 root，或授权被拒绝";
-                argv = new String[]{su};                // su 不带参数同样是交互式 root shell
+                if (su != null) {
+                    argv = new String[]{su}; effective = "su";
+                } else if (mtk != null) {
+                    argv = new String[]{mtk}; workDir = new File(mtk).getParentFile(); effective = "mtksu"; // su 没有，自动用已放好的 mtk-su
+                } else {
+                    return "没有可用的 root：没找到 su，也没有放 mtk-su（" + MTKSU_PATH + "）";
+                }
             }
 
             try {
@@ -285,7 +300,7 @@ public final class RootShell {
                 if (done != null) {
                     if (done.contains("uid=0")) return null;
                     kill();
-                    return ("mtksu".equals(method()) ? "mtk-su 提权失败（可能不支持该机型）：" : "root 授权失败：")
+                    return ("mtksu".equals(effective) ? "mtk-su 提权失败（可能不支持该机型）：" : "root 授权失败：")
                             + done.trim();
                 }
                 if (!alive) { String o = snapshot(); kill(); return "root 会话启动即退出：" + o.trim(); }

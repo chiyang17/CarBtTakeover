@@ -10,9 +10,13 @@
             android:summary="%s"
             android:title="提权方式" />
         <Preference
+            android:key="root_test"
+            android:title="测试 root（自检）"
+            android:summary="点一下：检查 root 能不能用、实际用的哪种方式、这台车有没有原生蓝牙。切换前先点最稳。" />
+        <Preference
             android:key="mtksu_hint"
             android:selectable="false"
-            android:summary="选 mtk-su（临时 root）时：把对应机型的 mtk-su 二进制放到 /data/local/tmp/mtk-su（文件名就叫 mtk-su），并 chmod 755。App 每次启动后只提权一次，车机重启后失效。"
+            android:summary="su 和 mtk-su 会自动互相兜底，一般不用管。选 mtk-su（临时 root）时把二进制放到 /data/local/tmp/mtk-su 并 chmod 755；App 每次启动后只提权一次，车机重启后失效。"
             android:title="mtk-su 用法" />
     </PreferenceCategory>
 
