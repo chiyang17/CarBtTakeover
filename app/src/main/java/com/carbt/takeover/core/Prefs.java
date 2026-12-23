@@ -22,11 +22,23 @@ public final class Prefs {
     public static final String INFLIGHT = "switch_inflight";           // 车型id|boot_id|elapsedRealtime
     public static final String CRASHED_PROFILES = "crashed_profiles";  // 切换时卡死过的车型 id，逗号分隔
 
+    public static final String NATIVE_USED_BOOT = "native_used_boot";  // 原生用过芯片的那次开机的 boot_id
+
     /** 同步写入（commit）：写完才去做有风险的切换，车机随后卡死也不会丢 */
     @android.annotation.SuppressLint("ApplySharedPref")
     public static void setInflight(Context c, String v) {
         if (v == null) sp(c).edit().remove(INFLIGHT).commit();
         else sp(c).edit().putString(INFLIGHT, v).commit();
+    }
+
+    /** 本次开机原生蓝牙已经用过芯片：记下 boot_id，重启后自动失效 */
+    @android.annotation.SuppressLint("ApplySharedPref")
+    public static void markNativeUsed(Context c, String bootId) {
+        sp(c).edit().putString(NATIVE_USED_BOOT, bootId).commit();
+    }
+
+    public static boolean nativeUsed(Context c, String bootId) {
+        return !bootId.isEmpty() && bootId.equals(sp(c).getString(NATIVE_USED_BOOT, null));
     }
 
     public static String inflight(Context c) { return sp(c).getString(INFLIGHT, null); }

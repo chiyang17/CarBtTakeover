@@ -3,9 +3,6 @@ package com.carbt.takeover.core;
 import android.os.Build;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -15,18 +12,19 @@ import java.util.regex.Pattern;
 
 /**
  * App 内一键抓 logcat + dmesg，用于排查切换/开蓝牙失败。
- * 开始：清空 logcat 并用 root 后台录制到 /sdcard 文件；结束：杀掉 logcat、追加 dmesg。
- * root 走 RootShell（su 或 mtk-su 自动适配）。只能在后台线程调用 start/stop。
+ * 开始：清空 logcat，在共享 root 会话里把 logcat 甩到后台落盘；结束：杀掉 logcat、追加 dmesg。
+ *
+ * 不再单独起一个 root 进程：全部走 RootShell 的常驻会话（su / mtk-su 自动适配），这样「抓日志 + 切换」
+ * 整个过程和切换脚本共用同一次提权。只能在后台线程调用 start/stop。
  */
 public final class LogcatCapture {
 
+    @SuppressWarnings("unused")
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final Pattern PID = Pattern.compile("CAPTURE_PID=(\\d+)");
 
     private static LogcatCapture instance;
 
-    private Process proc;      // 持有的 root 会话（内含后台 logcat，wait 住）
-    private Thread drain;      // 读 stdout，解析 logcat 的 pid
     private volatile String logcatPid;
     private volatile boolean running;
     private File file;
@@ -42,7 +40,7 @@ public final class LogcatCapture {
 
     public File currentFile() { return file; }
 
-    /** 等后台 logcat 真正跑起来（拿到 pid）。mtk-su 启动较慢，不等的话操作开头的日志会漏。 */
+    /** 后台 logcat 是否已经拿到 pid（start 成功后即已拿到）。 */
     public boolean awaitStarted(long timeoutMs) {
         long end = System.currentTimeMillis() + timeoutMs;
         while (logcatPid == null && running && System.currentTimeMillis() < end) {
@@ -57,73 +55,23 @@ public final class LogcatCapture {
         if (!dir.exists()) dir.mkdirs();
         String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         file = new File(dir, "capture_" + ts + ".txt");
-        String path = file.getAbsolutePath().replace("'", "'\\''");
+        String path = sq(file.getAbsolutePath());
 
-        // 录制脚本：清空旧日志 → 后台 logcat 直接落盘 → 回报 pid → wait 住（保持 root 会话存活）
-        File cap = new File(dir, "._cap.sh");
+        // 清空旧日志 → 用经典 ( cmd & ) 甩出法把后台 logcat 脱离子壳（reparent 到 init，会话随即空出来继续用）→ 回报 pid。
+        // logcat 直接 -f 落盘，不往会话 stdout 写，不干扰后续脚本的输出解析。
         String script =
-                "echo '# CarBtTakeover 抓取 " + ts + " " + Build.MODEL + " / " + Build.VERSION.RELEASE + "' > '" + path + "'\n" +
+                "echo '# CarBtTakeover 抓取 " + ts + " " + Build.MODEL + " / " + Build.VERSION.RELEASE + "' > " + path + "\n" +
                 "logcat -c 2>/dev/null\n" +
-                "logcat -b main -b system -b radio -v time -f '" + path + "' 2>>'" + path + "' &\n" +
-                "echo CAPTURE_PID=$!\n" +
-                "wait\n";
-        try (FileOutputStream fo = new FileOutputStream(cap)) {
-            fo.write(script.getBytes(UTF8));
-        } catch (Exception e) {
-            return "写入录制脚本失败：" + e.getMessage();
-        }
-        String capPath = cap.getAbsolutePath().replace("'", "'\\''");
-
-        // mtk-su 和 su 一样是交互式 root shell：启动后从 stdin 喂命令（不是 -c），mtk-su 还要在自身目录下运行
-        String[] argv;
-        File workDir = null;
-        if ("mtksu".equals(RootShell.currentMethod())) {
-            String exec = RootShell.prepareMtksu();
-            if (exec == null) return "未找到 mtk-su，请放到 " + RootShell.MTKSU_PATH + " 并赋可执行权限";
-            argv = new String[]{exec};
-            workDir = new File(exec).getParentFile();
-        } else {
-            String su = RootShell.findSu(60);
-            if (su == null) return "没有可用的 root（su）";
-            argv = new String[]{su};
-        }
-        String stdin = "sh '" + capPath + "'\n";
-
-        try {
-            ProcessBuilder pb = new ProcessBuilder(argv).redirectErrorStream(true);
-            if (workDir != null) pb.directory(workDir);
-            proc = pb.start();
-            OutputStream os = proc.getOutputStream();
-            os.write(stdin.getBytes(UTF8));
-            os.flush();
-            os.close();
-        } catch (Exception e) {
-            proc = null;
-            return "启动失败：" + e.getMessage();
-        }
+                "( logcat -b main -b system -b radio -v time -f " + path + " 2>>" + path + " & echo CAPTURE_PID=$! )\n";
 
         logcatPid = null;
+        RootShell.Result r = RootShell.runScript(script, 20);
+        if (r.error != null) return "启动失败：" + r.error;
+        if (r.timedOut) return "启动超时";
+        Matcher m = PID.matcher(r.out);
+        if (m.find()) logcatPid = m.group(1);
+        if (logcatPid == null) return "未能启动后台 logcat：" + r.describe();
         running = true;
-        final Process p = proc;
-        drain = new Thread(new Runnable() {
-            @Override public void run() {
-                try (InputStream in = p.getInputStream()) {
-                    byte[] buf = new byte[1024];
-                    StringBuilder sb = new StringBuilder();
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        sb.append(new String(buf, 0, n, UTF8));
-                        if (logcatPid == null) {
-                            Matcher m = PID.matcher(sb);
-                            if (m.find()) logcatPid = m.group(1);
-                        }
-                        if (sb.length() > 4096) sb.delete(0, sb.length() - 1024);
-                    }
-                } catch (Exception ignore) {}
-            }
-        }, "capture-drain");
-        drain.setDaemon(true);
-        drain.start();
         return null;
     }
 
@@ -131,23 +79,29 @@ public final class LogcatCapture {
     public synchronized File stop() {
         if (!running) return file;
         running = false;
-        // 1) 杀掉后台 logcat（按 pid，兜底再按名字），用 RootShell（su/mtk-su 自动）
-        StringBuilder k = new StringBuilder();
+        String path = file == null ? null : sq(file.getAbsolutePath());
+
+        // 杀掉后台 logcat（按 pid，兜底再按名字），再追加 dmesg——都走同一个共享会话，不额外提权
+        StringBuilder sb = new StringBuilder();
         if (logcatPid != null) {
-            k.append("kill ").append(logcatPid).append(" 2>/dev/null; sleep 1; kill -9 ").append(logcatPid).append(" 2>/dev/null\n");
+            sb.append("kill ").append(logcatPid).append(" 2>/dev/null; sleep 1; kill -9 ")
+              .append(logcatPid).append(" 2>/dev/null\n");
         }
-        k.append("for q in $(ps 2>/dev/null | grep '[l]ogcat' | while read a b c; do echo $b; done); do kill -9 $q 2>/dev/null; done\n");
-        RootShell.runScript(k.toString(), 15);
-        // 2) 关掉我们持有的 root 会话
-        try { if (proc != null) proc.destroy(); } catch (Exception ignore) {}
-        try { if (drain != null) drain.join(1500); } catch (Exception ignore) {}
-        // 3) 追加 dmesg
-        if (file != null) {
-            String path = file.getAbsolutePath().replace("'", "'\\''");
-            RootShell.runScript("echo '' >> '" + path + "'; echo '===== dmesg =====' >> '" + path + "'; dmesg >> '" + path + "' 2>/dev/null", 20);
+        sb.append("for q in $(ps 2>/dev/null | grep '[l]ogcat' | while read a b c; do echo $b; done); do kill -9 $q 2>/dev/null; done\n");
+        if (path != null) {
+            sb.append("echo '' >> ").append(path).append("\n");
+            sb.append("echo '===== dmesg =====' >> ").append(path).append("\n");
+            sb.append("dmesg >> ").append(path).append(" 2>/dev/null\n");
         }
+        RootShell.runScript(sb.toString(), 20);
+
         File f = file;
-        proc = null; drain = null; logcatPid = null;
+        logcatPid = null;
         return f;
+    }
+
+    /** 单引号包裹转义，供脚本拼接 */
+    private static String sq(String s) {
+        return "'" + s.replace("'", "'\\''") + "'";
     }
 }

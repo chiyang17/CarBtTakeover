@@ -18,8 +18,9 @@ public final class ProbeScript {
         sec(sb, "PROC_DEVICES", "cat /proc/devices");
         sec(sb, "PKG_ALL", "pm list packages");
         sec(sb, "PKG_DISABLED", "pm list packages -d");
-        sec(sb, "HAL", "ls -l /system/lib/hw /vendor/lib/hw /system/vendor/lib/hw 2>/dev/null | grep -i blue");
-        sec(sb, "LIBBT", "ls -l /system/lib /vendor/lib /system/vendor/lib 2>/dev/null | grep -iE 'libbt|bluetooth|bluedroid'");
+        sec(sb, "HAL", "ls -l /system/lib/hw /vendor/lib/hw /system/vendor/lib/hw /system/lib64/hw /vendor/lib64/hw /vendor/bin/hw 2>/dev/null | grep -i blue");
+        sec(sb, "LIBBT", "ls -l /system/lib /vendor/lib /system/vendor/lib /system/lib64 /vendor/lib64 2>/dev/null | grep -iE 'libbt|bluetooth|bluedroid'");
+        sec(sb, "BT_SYS", "ls /sys/class/bluetooth 2>/dev/null");
         sec(sb, "RFKILL",
                 "for f in /sys/class/rfkill/*; do [ -e \"$f/type\" ] && echo \"$f $(cat $f/type) $(cat $f/state) $(cat $f/name 2>/dev/null)\"; done");
         // 蓝牙相关进程各自打开了哪些设备节点：判断“谁占着蓝牙硬件”最直接的证据

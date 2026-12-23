@@ -96,7 +96,7 @@ public final class ScriptBuilder {
             String s = q(p.vendor.service);
             sb.append("echo STEP=stop_vendor_service\n");
             sb.append("stop ").append(s).append('\n');
-            appendWait(sb, "[ \"$(getprop init.svc." + p.vendor.service + ")\" != running ]", wait);
+            appendWait(sb, stoppedCond(p.vendor.service), wait);
             // 厂家服务没停下来就不要动设备节点，避免抢占硬件
             sb.append("if [ \"$(getprop init.svc.").append(p.vendor.service).append(")\" = running ]; then echo VSVC_ERR=not_stopped; exit 2; fi\n");
         }
@@ -140,6 +140,8 @@ public final class ScriptBuilder {
             sb.append("cat /proc/sys/kernel/random/boot_id > ").append(NATIVE_USED_MARK).append(" 2>/dev/null || : > ")
                     .append(NATIVE_USED_MARK).append("\n");
             sb.append("stop ").append(s).append('\n');
+            // stop 是异步的：等旧进程真正退出再 start，否则新旧两个 mtkbt 可能交叠，或 start 被 init 忽略
+            appendWait(sb, stoppedCond(n.service), wait);
             sb.append("start ").append(s).append('\n');
             appendWait(sb, "[ \"$(getprop init.svc." + n.service + ")\" = running ]", wait);
             sb.append("if [ \"$(getprop init.svc.").append(n.service).append(")\" != running ]; then echo NSVC_WARN=not_running; fi\n");
@@ -162,7 +164,13 @@ public final class ScriptBuilder {
 
     // ------------------------------------------------------------------ 切回厂家
 
-    public static String restoreVendor(VehicleProfile p) {
+    public static String restoreVendor(VehicleProfile p) { return restoreVendor(p, true); }
+
+    /**
+     * @param nativeOff 原生蓝牙是否已确认彻底关闭。没有的话芯片还在上下电，不能强杀 mtkbt、删节点、启动厂家服务，
+     *                  只把厂家包启用回来，其余交给重启。
+     */
+    public static String restoreVendor(VehicleProfile p, boolean nativeOff) {
         StringBuilder sb = new StringBuilder();
         if (p.scripts.restoreVendor != null) {
             sb.append(p.scripts.restoreVendor).append('\n');
@@ -175,14 +183,15 @@ public final class ScriptBuilder {
         appendHook(sb, p.scripts.preRestoreVendor);
         appendNativeUsedCheck(sb);
 
-        if (n.service != null) {
+        if (!nativeOff) sb.append("echo STEP=skip_stop_native_service\n");
+        if (nativeOff && n.service != null) {
             sb.append("echo STEP=stop_native_service\n");
             sb.append("stop ").append(q(n.service)).append('\n');
-            appendWait(sb, "[ \"$(getprop init.svc." + n.service + ")\" != running ]", wait);
+            appendWait(sb, stoppedCond(n.service), wait);
             sb.append("if [ \"$(getprop init.svc.").append(n.service).append(")\" = running ]; then echo NSVC_WARN=not_stopped; fi\n");
         }
 
-        if (n.node != null) {
+        if (nativeOff && n.node != null) {
             sb.append("echo STEP=cleanup_node\n");
             sb.append("N=").append(q(n.node)).append('\n');
             sb.append("echo \"NODE_BEFORE=$(ls -l \"$N\" 2>/dev/null)\"\n");
@@ -198,7 +207,7 @@ public final class ScriptBuilder {
             for (String pkg : p.vendor.packages) sb.append("pm enable ").append(q(pkg)).append(" >/dev/null 2>&1\n");
         }
 
-        if (p.vendor.restoreNeedsReboot) {
+        if (p.vendor.restoreNeedsReboot || !nativeOff) {
             // 不现场启动厂家服务：原生碰过芯片后热启动厂家服务可能让内核崩溃，配置已恢复，重启后系统会正常拉起它
             sb.append("echo STEP=skip_start_vendor_service\n");
             sb.append("echo REBOOT_REQUIRED=1\n");
@@ -253,7 +262,7 @@ public final class ScriptBuilder {
             sb.append("[ \"$VC\" = 0 ] && break; i=$((i+1)); [ $i -ge ").append(wait).append(" ] && break; sleep 1; done\n");
             sb.append("if [ \"$VC\" != 0 ]; then\n");
             sb.append("  echo \"VPROC_LEFT=$VC\"\n");
-            sb.append("  for d in /proc/[0-9]*; do [ \"$(cat $d/comm 2>/dev/null)\" = ").append(q(comm))
+            sb.append("  for d in /proc/[0-9]*; do C=''; { read -r C < $d/comm; } 2>/dev/null; [ \"$C\" = ").append(q(comm))
                     .append(" ] && kill -9 ${d#/proc/} 2>/dev/null; done\n");
             sb.append("  sleep 1\n  ");
             appendCommCount(sb, "VC", comm);
@@ -271,9 +280,9 @@ public final class ScriptBuilder {
         }
     }
 
-    /** 统计 comm 恰好等于 name 的进程数，结果放到变量 var */
+    /** 统计 comm 恰好等于 name 的进程数，结果放到变量 var。用内建 read，不为每个进程启动一次 cat（车机上一轮要好几秒，容易拖到脚本超时） */
     private static void appendCommCount(StringBuilder sb, String var, String comm) {
-        sb.append(var).append("=0; for d in /proc/[0-9]*; do [ \"$(cat $d/comm 2>/dev/null)\" = ").append(q(comm))
+        sb.append(var).append("=0; for d in /proc/[0-9]*; do C=''; { read -r C < $d/comm; } 2>/dev/null; [ \"$C\" = ").append(q(comm))
                 .append(" ] && ").append(var).append("=$((").append(var).append("+1)); done; ");
     }
 
@@ -284,6 +293,11 @@ public final class ScriptBuilder {
         int slash = b.lastIndexOf('/');
         if (slash >= 0) b = b.substring(slash + 1);
         return b.length() > 15 ? b.substring(0, 15) : b;
+    }
+
+    /** 服务已停稳：init 执行 stop 后会先进入 stopping，进程退出才变 stopped */
+    private static String stoppedCond(String svc) {
+        return "S=$(getprop init.svc." + svc + "); [ \"$S\" != running ] && [ \"$S\" != stopping ]";
     }
 
     private static String lsNode(String node) {

@@ -11,7 +11,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="探测只读取系统信息，不会停止服务或修改任何文件。用于没有现成配置的车机。"
+            android:text="探测只读取系统信息，不会停止服务或修改任何文件。会告诉你这台车机有没有原生蓝牙。"
             android:textColor="@color/text2"
             android:textSize="14sp" />
 
@@ -54,15 +54,25 @@
         android:paddingBottom="18dp"
         android:layout_marginBottom="12dp">
 
+        <!-- 有没有原生蓝牙 -->
+        <TextView
+            android:id="@+id/tvNative"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="有没有原生蓝牙？探测后显示"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/tvKind"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:gravity="center"
-            android:text="未探测"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:textColor="#D9FFFFFF"
+            android:textSize="14sp" />
     </LinearLayout>
 
     <ScrollView

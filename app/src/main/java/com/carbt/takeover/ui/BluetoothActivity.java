@@ -25,8 +25,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.carbt.takeover.R;
+import com.carbt.takeover.core.ActiveProfile;
 import com.carbt.takeover.core.BtManager;
+import com.carbt.takeover.core.Mode;
+import com.carbt.takeover.core.ModeController;
+import com.carbt.takeover.core.ModeDetector;
 import com.carbt.takeover.core.OpLog;
+import com.carbt.takeover.profile.VehicleProfile;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -75,9 +80,7 @@ public class BluetoothActivity extends Activity {
         btnEnable.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (!bt.available()) { toast("无蓝牙适配器（当前可能不是原生模式）"); return; }
-                bt.enable();
-                toast("正在打开蓝牙…");
-                ui.postDelayed(new Runnable() { @Override public void run() { refreshState(); } }, 1500);
+                enableIfNative();
             }
         });
         btnDiscoverable.setOnClickListener(new View.OnClickListener() {
@@ -120,6 +123,32 @@ public class BluetoothActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         bt.close();
+    }
+
+    /** 厂家蓝牙还占着芯片时直接打开原生，会两边抢同一块芯片：先确认当前是原生模式 */
+    private void enableIfNative() {
+        if (ModeController.isBusy()) { toast("正在切换中，完成后再试"); return; }
+        toast("正在打开蓝牙…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String err = null;
+                try {
+                    VehicleProfile p = ActiveProfile.resolve(BluetoothActivity.this);
+                    if (p != null && !p.nativeOnly
+                            && ModeDetector.decide(new ModeController(BluetoothActivity.this, p).detect(), p) != Mode.NATIVE) {
+                        err = "当前不是原生模式，请先在主界面点“切到原生蓝牙”";
+                    }
+                } catch (Exception e) {
+                    err = "无法确认当前模式，没有打开：" + e.getMessage();
+                }
+                final String error = err;
+                ui.post(new Runnable() { @Override public void run() {
+                    if (error != null) { toast(error); return; }
+                    bt.enable();
+                    ui.postDelayed(new Runnable() { @Override public void run() { refreshState(); } }, 1500);
+                }});
+            }
+        }, "bt-enable").start();
     }
 
     // ------------------------------------------------------------------ 状态
