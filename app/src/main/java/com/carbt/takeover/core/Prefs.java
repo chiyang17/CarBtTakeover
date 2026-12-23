@@ -94,6 +94,8 @@ public final class Prefs {
 
     public static String bootTarget(Context c) { return sp(c).getString(BOOT_TARGET, "native"); }
 
+    public static void setBootTarget(Context c, String t) { sp(c).edit().putString(BOOT_TARGET, t).apply(); }
+
     public static boolean bootEnableBt(Context c) { return sp(c).getBoolean(BOOT_ENABLE_BT, true); }
 
     public static int bootDelaySec(Context c) {
