@@ -147,8 +147,7 @@ public class ProbeActivity extends Activity {
                     err = e.getMessage();
                     log.e("打开原生蓝牙出错：" + e);
                 }
-                String name = null;
-                try { if (ok && NativeBt.adapter() != null) name = NativeBt.adapter().getName(); } catch (Throwable ignore) {}
+                String name = ok ? NativeBt.name() : null;
                 final boolean success = ok;
                 final String btName = name, error = err;
                 ui.post(new Runnable() { @Override public void run() {
