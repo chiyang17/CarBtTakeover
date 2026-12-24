@@ -18,6 +18,18 @@ public final class NativeBt {
         }
     }
 
+    /** 本机原生蓝牙的名字（手机搜索时看到的）。读不到或为空返回 null */
+    public static String name() {
+        BluetoothAdapter a = adapter();
+        if (a == null) return null;
+        try {
+            String n = a.getName();
+            return n == null || n.trim().isEmpty() ? null : n.trim();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** null = 没有适配器（原生栈不可用） */
     public static Boolean isEnabled() {
         BluetoothAdapter a = adapter();

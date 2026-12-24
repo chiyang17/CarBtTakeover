@@ -2,8 +2,12 @@ package com.carbt.takeover.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -46,7 +50,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     private View cardMode, cardProgress, cardNative, nativeDot, advancedBox;
     private Button btnPrimary, btnAdvanced;
-    private TextView tvProfile, tvMode, tvModeHint, tvStage, tvState, tvLog, tvVendorSection, tvNativeValue, tvNativeDetail;
+    private TextView tvProfile, tvMode, tvModeHint, tvBtName, tvStage, tvState, tvLog, tvVendorSection, tvNativeValue, tvNativeDetail;
     private volatile Prober.Outcome lastProbe;   // 完整探测（带芯片，需 root）
     private volatile NativeCheck lastQuick;      // 快速判断（无 root）
     private boolean nativeChecking;
@@ -86,6 +90,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
         tvProfile = (TextView) findViewById(R.id.tvProfile);
         tvMode = (TextView) findViewById(R.id.tvMode);
         tvModeHint = (TextView) findViewById(R.id.tvModeHint);
+        tvBtName = (TextView) findViewById(R.id.tvBtName);
         tvStage = (TextView) findViewById(R.id.tvStage);
         tvState = (TextView) findViewById(R.id.tvState);
         tvLog = (TextView) findViewById(R.id.tvLog);
@@ -351,6 +356,10 @@ public class MainActivity extends Activity implements OpLog.Listener {
         log.addListener(this);
         tvLog.setText(log.recentText());
         updateCaptureBtn();
+        IntentFilter f = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        f.addAction(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED);
+        registerReceiver(btNameReceiver, f);
+        updateBtName();
         loadProfileThenRefresh();
         quickNative();   // 进首页只做无 root 的快速判断，不弹授权；芯片等点卡片再用 root 查
     }
@@ -359,6 +368,7 @@ public class MainActivity extends Activity implements OpLog.Listener {
     protected void onPause() {
         super.onPause();
         OpLog.get(this).removeListener(this);
+        try { unregisterReceiver(btNameReceiver); } catch (IllegalArgumentException ignore) {}
     }
 
     @Override
@@ -537,10 +547,9 @@ public class MainActivity extends Activity implements OpLog.Listener {
 
     /** 切到原生成功：大字显示蓝牙名 + 一键去配对 / 一键开机自动切，省得用户不知道下一步 */
     private void showNativeSuccess() {
-        String name = null;
-        try { if (NativeBt.adapter() != null) name = NativeBt.adapter().getName(); } catch (Throwable ignore) {}
+        String name = NativeBt.name();
         StringBuilder msg = new StringBuilder();
-        if (name != null && !name.isEmpty()) msg.append("蓝牙名称：").append(name).append("\n\n");
+        if (name != null) msg.append("蓝牙名称：").append(name).append("\n\n");
         msg.append("现在用手机搜索这个名字并配对、连接。车机这边没有系统蓝牙设置时，可点下面「去配对手机」。");
         msg.append("\n\n切换不是永久的，重启车机会恢复原车蓝牙。");
         boolean bootOn = Prefs.bootEnabled(this) && "native".equals(Prefs.bootTarget(this));
@@ -724,7 +733,24 @@ public class MainActivity extends Activity implements OpLog.Listener {
         });
     }
 
+    /** 蓝牙开关或改名后，首页的名称跟着变，不用手动刷新 */
+    private final BroadcastReceiver btNameReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { updateBtName(); }
+    };
+
+    /** 原生蓝牙开着时，在首页显示它的名字（手机要搜的就是这个）。只用系统接口，不需要 root */
+    private void updateBtName() {
+        if (!Boolean.TRUE.equals(NativeBt.isEnabled())) {
+            tvBtName.setVisibility(View.GONE);
+            return;
+        }
+        String name = NativeBt.name();
+        tvBtName.setText(name != null ? "原生蓝牙名称：" + name : "原生蓝牙已开，但读不到名称");
+        tvBtName.setVisibility(View.VISIBLE);
+    }
+
     private void showStatus(ModeController.Status s) {
+        updateBtName();
         if (profile == null) return;
         lastMode = s.mode;
         tvState.setText(s.text(profile));
