@@ -30,6 +30,28 @@ public final class NativeBt {
         }
     }
 
+    /** 蓝牙规范里名称最长 248 字节（UTF-8，一个汉字占 3 字节） */
+    public static final int MAX_NAME_BYTES = 248;
+
+    /**
+     * 修改原生蓝牙名称，等系统真正改好再返回（最多约 4 秒）。蓝牙必须是开着的。
+     * setName() 只是发请求，返回 true 不代表已经生效。只能在后台线程调用。
+     */
+    public static boolean renameAndWait(String name) {
+        BluetoothAdapter a = adapter();
+        if (a == null || !Boolean.TRUE.equals(isEnabled())) return false;
+        try {
+            if (!a.setName(name)) return false;
+        } catch (Throwable t) {
+            return false;
+        }
+        for (int i = 0; i < 20; i++) {
+            if (name.equals(name())) return true;
+            try { Thread.sleep(200); } catch (InterruptedException e) { return false; }
+        }
+        return name.equals(name());
+    }
+
     /** null = 没有适配器（原生栈不可用） */
     public static Boolean isEnabled() {
         BluetoothAdapter a = adapter();

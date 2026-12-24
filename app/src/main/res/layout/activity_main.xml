@@ -134,15 +134,15 @@
                 android:textColor="#FFFFFF"
                 android:textSize="12sp" />
 
-            <!-- 原生蓝牙开着时才显示：手机上要搜的名字 -->
+            <!-- 原生蓝牙开着时才显示：手机上要搜的名字，点一下改名 -->
             <TextView
                 android:id="@+id/tvBtName"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:clickable="true"
                 android:gravity="center"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp"
+                android:padding="12dp"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold"
