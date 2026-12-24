@@ -13,7 +13,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -91,6 +93,9 @@ public class MainActivity extends Activity implements OpLog.Listener {
         tvMode = (TextView) findViewById(R.id.tvMode);
         tvModeHint = (TextView) findViewById(R.id.tvModeHint);
         tvBtName = (TextView) findViewById(R.id.tvBtName);
+        tvBtName.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { renameDialog(); }
+        });
         tvStage = (TextView) findViewById(R.id.tvStage);
         tvState = (TextView) findViewById(R.id.tvState);
         tvLog = (TextView) findViewById(R.id.tvLog);
@@ -745,8 +750,44 @@ public class MainActivity extends Activity implements OpLog.Listener {
             return;
         }
         String name = NativeBt.name();
-        tvBtName.setText(name != null ? "原生蓝牙名称：" + name : "原生蓝牙已开，但读不到名称");
+        tvBtName.setText((name != null ? "原生蓝牙名称：" + name : "原生蓝牙已开，但读不到名称") + "  ✎ 改名");
         tvBtName.setVisibility(View.VISIBLE);
+    }
+
+    private void renameDialog() {
+        if (ModeController.isBusy()) { toast("正在切换中，完成后再改名"); return; }
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        String now = NativeBt.name();
+        if (now != null) { et.setText(now); et.setSelection(et.length()); }
+        new AlertDialog.Builder(this)
+                .setTitle("修改原生蓝牙名称")
+                .setMessage("手机搜索时会看到这个名字。只改原生蓝牙，不影响原车蓝牙。\n已配对的手机可能还显示旧名字，重新连接或重新配对后会更新。")
+                .setView(et)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { rename(et.getText().toString().trim()); }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void rename(final String name) {
+        if (name.isEmpty()) { toast("名称不能为空，没有修改"); return; }
+        if (name.getBytes(java.nio.charset.Charset.forName("UTF-8")).length > NativeBt.MAX_NAME_BYTES) {
+            toast("名称太长，没有修改");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final boolean ok = NativeBt.renameAndWait(name);
+                OpLog.get(MainActivity.this).i("修改原生蓝牙名称：" + (ok ? "成功，" + name : "没有生效"));
+                ui.post(new Runnable() { @Override public void run() {
+                    updateBtName();
+                    toast(ok ? "蓝牙名称已改为：" + name : "改名没有生效，请确认原生蓝牙开着，再试一次");
+                } });
+            }
+        }, "bt-rename").start();
     }
 
     private void showStatus(ModeController.Status s) {
